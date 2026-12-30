@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         val hint = column().apply {
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(24))
-            visibility = if (openService == null) VISIBLE else GONE
+            visibility = if (openService == null) View.VISIBLE else View.GONE
         }
         hint.addView(label("Tap an agent above to open it", 15f, Palette.muted, true).apply { gravity = Gravity.CENTER })
         hint.addView(label("Its chat opens here. The other agents stay as bars, and their chats stay alive.", 13f, Palette.muted).apply {
@@ -217,7 +217,7 @@ class MainActivity : Activity() {
         val previous = openService
         openService = next
         store.openService = next
-        if (next != null) accordionHint?.visibility = GONE
+        if (next != null) accordionHint?.visibility = View.GONE
         // Make both bodies visible for the animation, then settle.
         previous?.let { tiles[it]?.bodyVisibleForAnimation() }
         next?.let { tiles[it]?.setOpen(true) }
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
                         params.weight = if (showHint) 1f else 0f
                         params.height = if (showHint) 0 else WRAP
                         hint.layoutParams = params
-                        hint.visibility = if (showHint) VISIBLE else GONE
+                        hint.visibility = if (showHint) View.VISIBLE else View.GONE
                     }
                     stack.requestLayout()
                 }
