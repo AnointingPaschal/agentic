@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private var recipientLabel: android.widget.TextView? = null
     private var accordion: LinearLayout? = null
     private var subScreen: String? = null
+    private var accordionHint: View? = null
     private var draft = ""
     private var promptBox: EditText? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -103,6 +104,7 @@ class MainActivity : Activity() {
         iconFrames.clear()
         recipientLabel = null
         accordion = null
+        accordionHint = null
         tiles.values.forEach { detach(it) }
         content.removeAllViews()
         content.addView(
@@ -191,6 +193,18 @@ class MainActivity : Activity() {
                 setMargins(0, dp(4), 0, dp(4))
             })
         }
+        val hint = column().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            visibility = if (openService == null) VISIBLE else GONE
+        }
+        hint.addView(label("Tap an agent above to open it", 15f, Palette.muted, true).apply { gravity = Gravity.CENTER })
+        hint.addView(label("Its chat opens here. The other agents stay as bars, and their chats stay alive.", 13f, Palette.muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        accordionHint = hint
+        stack.addView(hint, lp(MATCH, if (openService == null) 0 else WRAP, if (openService == null) 1f else 0f))
         page.addView(stack, lp(MATCH, 0, 1f))
         page.addView(composer(), lp(MATCH, WRAP).apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         return page
@@ -203,6 +217,7 @@ class MainActivity : Activity() {
         val previous = openService
         openService = next
         store.openService = next
+        if (next != null) accordionHint?.visibility = GONE
         // Make both bodies visible for the animation, then settle.
         previous?.let { tiles[it]?.bodyVisibleForAnimation() }
         next?.let { tiles[it]?.setOpen(true) }
@@ -237,6 +252,14 @@ class MainActivity : Activity() {
                         tile.layoutParams = params
                         tile.hideBody()
                     }
+                    accordionHint?.let { hint ->
+                        val params = hint.layoutParams as LinearLayout.LayoutParams
+                        val showHint = openService == null
+                        params.weight = if (showHint) 1f else 0f
+                        params.height = if (showHint) 0 else WRAP
+                        hint.layoutParams = params
+                        hint.visibility = if (showHint) VISIBLE else GONE
+                    }
                     stack.requestLayout()
                 }
             })
@@ -269,7 +292,7 @@ class MainActivity : Activity() {
     private fun updateRecipientLabel() {
         val names = recipientNames()
         recipientLabel?.text = if (names.isEmpty()) "Fill: nobody chosen yet"
-        else "Fill: " + names.joinToString(", ") { it.label }
+        else "Fill: " + names.joinToString(", ") { agentDisplayName(it) }
     }
 
     private fun chooseRecipients() {
@@ -281,7 +304,7 @@ class MainActivity : Activity() {
         val checked = services.map { store.isRecipient(it) }.toBooleanArray()
         AlertDialog.Builder(this).setTitle("Who receives the prompt?")
             .setMultiChoiceItems(
-                services.map { "${it.label} · ${store.activeAccount(it)?.name}" }.toTypedArray(), checked
+                services.map { "${agentDisplayName(it)} (${it.label}) · ${store.activeAccount(it)?.name}" }.toTypedArray(), checked
             ) { _, i, on -> checked[i] = on }
             .setPositiveButton("Done") { _, _ ->
                 services.forEachIndexed { i, service ->
@@ -428,11 +451,15 @@ class MainActivity : Activity() {
                     store.addMemory(service, MemoryKind.PROMPT, text, store.activeAccount(service)?.name ?: "")
                 } else missed.add(service)
                 if (--left == 0) {
+                    if (missed.isEmpty()) {
+                        draft = ""
+                        promptBox?.setText("")
+                    }
                     toast(
                         when {
-                            missed.isEmpty() -> "Filled ${filled.joinToString(", ") { it.label }}. Tap send in each chat."
+                            missed.isEmpty() -> "Filled ${filled.joinToString(", ") { agentDisplayName(it) }}. Tap send in each chat."
                             filled.isEmpty() -> "Could not fill yet. Prompt copied, so paste it in. Open each agent and sign in first."
-                            else -> "Filled ${filled.joinToString(", ") { it.label }}. Prompt copied for ${missed.joinToString(", ") { it.label }}."
+                            else -> "Filled ${filled.joinToString(", ") { agentDisplayName(it) }}. Prompt copied for ${missed.joinToString(", ") { agentDisplayName(it) }}."
                         }
                     )
                 }
@@ -551,6 +578,7 @@ class MainActivity : Activity() {
     }
 
     private fun manage(account: Account) {
+        val backTab = if (subScreen == null) tab else 0
         val isActive = store.activeAccount(account.service)?.id == account.id
         val options = mutableListOf<String>()
         if (!isActive) options.add("Make active")
@@ -562,19 +590,19 @@ class MainActivity : Activity() {
                         store.setActive(account)
                         store.setRecipient(account.service, true)
                         tiles[account.service]?.setAccount(account)
-                        show(1)
+                        show(backTab)
                     }
                     "Rename" -> ask("Rename", account.name) { name ->
                         store.update(account.copy(name = name))
                         tiles[account.service]?.let { tile ->
                             if (tile.account?.id == account.id) tile.setAccount(account.copy(name = name))
                         }
-                        show(1)
+                        show(backTab)
                     }
                     "Sign out and clear data" -> confirm("Clear all data for ${account.name}?") {
                         clear(account)
                         toast("Cleared ${account.name}")
-                        show(1)
+                        show(backTab)
                     }
                     else -> confirm("Delete ${account.name} and its login?") {
                         clear(account)
@@ -583,7 +611,7 @@ class MainActivity : Activity() {
                         // Point the live tile at the fallback account, if one remains.
                         val next = store.activeAccount(account.service)
                         tiles[account.service]?.setAccount(next)
-                        show(1)
+                        show(backTab)
                     }
                 }
             }.show()

@@ -48,6 +48,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     private val iconFrame: FrameLayout
     private val nameLabel: TextView
     private val statusLabel: TextView
+    private val statusDot: View
     private val recipientPill: TextView
     private val chevron: ImageView
     private val accountChip: TextView
@@ -78,8 +79,15 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        statusDot = View(host).apply {
+            background = host.shape(Palette.muted, 4)
+            layoutParams = lp(host.dp(8), host.dp(8)).apply { marginEnd = host.dp(6) }
+        }
+        val statusRow = host.row()
+        statusRow.addView(statusDot)
+        statusRow.addView(statusLabel, lp(0, WRAP, 1f))
         names.addView(nameLabel)
-        names.addView(statusLabel)
+        names.addView(statusRow)
         bar.addView(names, lp(0, WRAP, 1f))
 
         recipientPill = host.label("Send", 12f, Palette.muted, true).apply {
@@ -134,11 +142,21 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     }
 
     fun refreshHeader() {
-        nameLabel.text = host.agentDisplayName(service)
+        val display = host.agentDisplayName(service)
+        nameLabel.text = display
         statusLabel.text = when {
             account == null -> "No account yet · tap to add"
+            display != service.label -> "${service.label} · ${account!!.name} · $status"
             else -> "${account!!.name} · $status"
         }
+        val dotColor = when {
+            account == null -> Palette.muted
+            status == "Ready" -> Palette.success
+            status.startsWith("Couldn't") -> Palette.danger
+            else -> Palette.warning
+        }
+        statusDot.background = host.shape(dotColor, 4)
+        background = host.shape(Palette.surface, 20, if (isOpen) Palette.accent else Palette.line)
         val on = host.isRecipient(service)
         recipientPill.text = if (on) "✓ Send" else "Send"
         recipientPill.setTextColor(if (on) Palette.surface else Palette.muted)

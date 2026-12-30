@@ -22,6 +22,8 @@ object Palette {
     val accent2 = 0xFF4F8CFF.toInt()
     val tint = 0xFFEDEAFF.toInt()
     val danger = 0xFFE5484D.toInt()
+    val success = 0xFF1F9D66.toInt()
+    val warning = 0xFFF59E0B.toInt()
 }
 
 const val MATCH = -1
