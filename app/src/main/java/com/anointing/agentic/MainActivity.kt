@@ -784,7 +784,10 @@ class MainActivity : Activity() {
                     } else toast("Unexpected credential type from Google")
                 }
                 override fun onError(e: GetCredentialException) {
-                    toast("Google OAuth failed: ${e.message ?: e.type}")
+                    // Any Gmail user can auth: fall back to the backend
+                    // browser flow (published OAuth app, in production).
+                    toast("Opening Google sign-in in browser")
+                    open("https://agentic-auth.mygracepad.workers.dev/oauth/google/start?platform=mobile&return=agentic://oauth")
                 }
             }
         )

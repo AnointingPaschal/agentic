@@ -50,6 +50,9 @@ data class MemoryEntry(
     val accountName: String,
 )
 
+const val DEFAULT_GOOGLE_WEB_CLIENT_ID =
+    "223532457704-doq6fruogamtjp19g1ssgh0t3cgi53rl.apps.googleusercontent.com"
+
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("agentic", Context.MODE_PRIVATE)
 
@@ -188,7 +191,7 @@ class Store(context: Context) {
         set(value) { prefs.edit().putString("backendToken", value).apply() }
 
     var googleWebClientId: String
-        get() = prefs.getString("googleWebClientId", "") ?: ""
+        get() = prefs.getString("googleWebClientId", "")?.takeIf { it.isNotBlank() } ?: DEFAULT_GOOGLE_WEB_CLIENT_ID
         set(value) { prefs.edit().putString("googleWebClientId", value.trim()).apply() }
 
     var proxyMode: String
