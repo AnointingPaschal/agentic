@@ -53,7 +53,11 @@ class MainActivity : Activity() {
 
         val root = column().apply { setBackgroundColor(Palette.bg) }
         content = FrameLayout(this)
-        nav = row().apply { setPadding(dp(10), dp(6), dp(10), dp(8)) }
+        nav = row().apply {
+            setBackgroundColor(Palette.surface)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            lift(12)
+        }
         root.addView(content, lp(MATCH, 0, 1f))
         root.addView(nav, lp(MATCH, WRAP))
         setContentView(root)
@@ -109,24 +113,27 @@ class MainActivity : Activity() {
         tabs.forEachIndexed { i, (name, icon) ->
             val on = i == tab
             val item = column().apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(7), 0, dp(7))
-                background = ripple(shape(if (on) Palette.raised else Palette.bg, 18))
+                gravity = Gravity.CENTER_HORIZONTAL
                 setOnClickListener { expanded = null; show(i) }
             }
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
                 imageTintList = ColorStateList.valueOf(if (on) Palette.accent else Palette.muted)
-            }, lp(dp(22), dp(22)))
-            item.addView(label(name, 11f, if (on) Palette.text else Palette.muted, on))
+                background = shape(if (on) Palette.tint else Palette.surface, 15)
+                setPadding(dp(19), dp(5), dp(19), dp(5))
+            }, lp(dp(60), dp(30)))
+            item.addView(label(name, 11f, if (on) Palette.text else Palette.muted, on).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, 0)
+            }, lp(MATCH, WRAP))
             nav.addView(item, lp(0, WRAP, 1f))
         }
     }
 
     private fun header(title: String, subtitle: String) = column().apply {
-        setPadding(dp(16), dp(14), dp(16), dp(8))
-        addView(label(title, 26f, bold = true))
-        addView(label(subtitle, 13f, Palette.muted))
+        setPadding(dp(20), dp(18), dp(20), dp(12))
+        addView(label(title, 28f, bold = true))
+        addView(label(subtitle, 14f, Palette.muted).apply { setPadding(0, dp(2), 0, 0) })
     }
 
     // ---------- Grid ----------
@@ -141,27 +148,50 @@ class MainActivity : Activity() {
             return page
         }
 
-        val chosen = store.accounts.filter { it.inGrid }.take(screens)
-        val top = row().apply { setPadding(dp(14), dp(10), dp(10), dp(8)) }
-        val titles = column()
-        titles.addView(label("Agentic", 22f, bold = true))
-        titles.addView(label("${chosen.size} live · each with its own login", 12f, Palette.muted))
+        val inGrid = store.accounts.filter { it.inGrid }
+        val chosen = inGrid.take(screens)
+        val open = expanded
+
+        val top = row().apply { setPadding(dp(16), dp(10), dp(12), dp(8)) }
+        top.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            scaleX = 1f
+            background = shape(Palette.surface, 14, Palette.line)
+            clipToOutline = true
+            lift(3)
+        }, lp(dp(42), dp(42)))
+        val titles = column().apply { setPadding(dp(10), 0, 0, 0) }
+        titles.addView(label("Agentic", 20f, bold = true))
+        titles.addView(label("${chosen.size} live now", 12f, Palette.muted))
         top.addView(titles, lp(0, WRAP, 1f))
-        if (expanded == null) {
-            (1..4).forEach { n ->
-                top.addView(label("$n", 13f, bold = true).apply {
-                    gravity = Gravity.CENTER
-                    background = ripple(if (n == screens) gradient(16) else shape(Palette.raised, 16))
-                    setOnClickListener { screens = n; show(0) }
-                }, lp(dp(32), dp(32)).apply { marginStart = dp(5) })
+        if (open == null) {
+            val segments = row().apply {
+                background = shape(Palette.surface, 20, Palette.line)
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                lift(2)
             }
+            (1..4).forEach { n ->
+                val on = n == screens
+                segments.addView(label("$n", 13f, if (on) Palette.surface else Palette.muted, true).apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = "$n screens"
+                    background = ripple(if (on) gradient(16) else shape(Palette.surface, 16))
+                    setOnClickListener { screens = n; show(0) }
+                }, lp(dp(32), dp(32)))
+            }
+            top.addView(segments)
         } else {
             top.addView(iconButton(R.drawable.ic_close, "Back to grid") { expanded = null; show(0) })
         }
         page.addView(top, lp(MATCH, WRAP))
+        if (open == null) page.addView(accountStrip(), lp(MATCH, WRAP))
 
         val visible = chosen.filter { expanded == null || it.id == expanded }
-        val grid = column().apply { setPadding(dp(6), 0, dp(6), 0) }
+        val grid = column().apply {
+            setPadding(dp(8), 0, dp(8), 0)
+            clipToPadding = false
+        }
         if (visible.isEmpty()) {
             grid.gravity = Gravity.CENTER
             grid.addView(label("No accounts in the grid yet", 15f, Palette.muted))
@@ -177,34 +207,71 @@ class MainActivity : Activity() {
                 val line = LinearLayout(this)
                 cells.forEach { account ->
                     val tile = tiles.getOrPut(account.id) { Tile(this, account) }
+                    tile.setCompact(expanded == null && visible.size >= 3 && cells.size > 1)
                     line.addView(tile, lp(0, MATCH, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
                 }
                 grid.addView(line, lp(MATCH, 0, 1f))
             }
         }
         page.addView(grid, lp(MATCH, 0, 1f))
-        page.addView(composer(), lp(MATCH, WRAP).apply { setMargins(dp(9), dp(5), dp(9), dp(2)) })
+        page.addView(composer(), lp(MATCH, WRAP).apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         return page
+    }
+
+    /** Every account as a chip; tap to put it in the grid or take it out. */
+    private fun accountStrip(): View {
+        val strip = row().apply { setPadding(dp(14), dp(2), dp(14), dp(8)) }
+        store.accounts.forEach { account ->
+            val on = account.inGrid
+            val chip = row().apply {
+                background = ripple(shape(if (on) Palette.tint else Palette.surface, 18, if (on) Palette.accent else Palette.line))
+                setPadding(dp(5), dp(4), dp(12), dp(4))
+                setOnClickListener {
+                    store.update(account.copy(inGrid = !on))
+                    if (on) dropTile(account.id)
+                    else if (store.accounts.count { it.inGrid } > screens) toast("Choose more screens to see it")
+                    show(0)
+                }
+            }
+            chip.addView(avatar(account.service, 24))
+            chip.addView(label(account.name, 12f, if (on) Palette.accent else Palette.muted, on).apply {
+                setPadding(dp(7), 0, 0, 0)
+            })
+            strip.addView(chip, lp(WRAP, WRAP).apply { marginEnd = dp(7) })
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(strip)
+        }
     }
 
     private fun composer(): View {
         val bar = row().apply {
-            background = shape(Palette.surface, 26, Palette.line)
-            setPadding(dp(16), dp(4), dp(6), dp(4))
+            background = shape(Palette.surface, 28, Palette.line)
+            setPadding(dp(8), dp(5), dp(6), dp(5))
+            lift(6)
         }
         val box = EditText(this).apply {
-            hint = "One prompt for every chat…"
+            hint = "Ask all your agents…"
             setText(draft)
             textSize = 15f
             maxLines = 4
             background = null
             setTextColor(Palette.text)
             setHintTextColor(Palette.muted)
+            setPadding(dp(10), dp(8), dp(8), dp(8))
         }
         promptBox = box
+        bar.addView(iconButton(R.drawable.ic_bookmark, "Saved prompts", 40) { show(2) }.apply {
+            (this as ImageView).imageTintList = ColorStateList.valueOf(Palette.accent)
+            background = ripple(shape(Palette.tint, 20))
+            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
+        })
         bar.addView(box, lp(0, WRAP, 1f))
-        bar.addView(iconButton(R.drawable.ic_send, "Fill all chats", 42) { fillAll(box.text.toString()) }
-            .apply { background = ripple(gradient(21)) })
+        bar.addView(iconButton(R.drawable.ic_send, "Fill all chats", 44) { fillAll(box.text.toString()) }.apply {
+            (this as ImageView).imageTintList = ColorStateList.valueOf(Palette.surface)
+            background = ripple(gradient(22))
+        })
         return bar
     }
 
@@ -245,7 +312,10 @@ class MainActivity : Activity() {
     // ---------- Accounts ----------
 
     private fun list(title: String, subtitle: String, fill: LinearLayout.() -> Unit): View {
-        val body = column().apply { setPadding(dp(12), 0, dp(12), dp(16)) }
+        val body = column().apply {
+            setPadding(dp(16), dp(2), dp(16), dp(24))
+            clipToPadding = false
+        }
         body.fill()
         return column().apply {
             addView(header(title, subtitle))
@@ -255,31 +325,45 @@ class MainActivity : Activity() {
 
     private fun LinearLayout.card(): LinearLayout {
         val card = row().apply {
-            background = shape(Palette.surface, 20, Palette.line)
-            setPadding(dp(14), dp(12), dp(12), dp(12))
+            background = shape(Palette.surface, 22, Palette.line)
+            setPadding(dp(16), dp(14), dp(14), dp(14))
+            lift(2)
         }
-        addView(card, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+        addView(card, lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
         return card
     }
 
-    private fun accountsScreen() = list("Accounts", "Tap the switch to show one in the grid") {
-        store.accounts.forEach { account ->
-            val card = card()
-            card.addView(avatar(account.service, 42))
-            val names = column().apply { setPadding(dp(12), 0, dp(6), 0) }
-            names.addView(label(account.name, 16f, bold = true))
-            names.addView(label(account.service.label + " · tap to manage", 12f, Palette.muted))
-            names.setOnClickListener { manage(account) }
-            card.addView(names, lp(0, WRAP, 1f))
-            card.addView(android.widget.Switch(this@MainActivity).apply {
-                isChecked = account.inGrid
-                setOnCheckedChangeListener { _, on ->
-                    store.update(account.copy(inGrid = on))
-                    if (!on) dropTile(account.id)
-                }
-            })
+    private fun LinearLayout.section(title: String) {
+        addView(label(title.uppercase(), 11f, Palette.muted, true).apply {
+            letterSpacing = 0.1f
+            setPadding(dp(4), dp(10), 0, dp(8))
+        })
+    }
+
+    private fun accountsScreen() = list("Accounts", "${store.accounts.size} saved, each with its own login") {
+        addView(pill("+  Add account", true) { addAccount() }.lift(4), lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+        Service.values().forEach { service ->
+            val mine = store.accounts.filter { it.service == service }
+            if (mine.isEmpty()) return@forEach
+            section(service.label)
+            mine.forEach { account ->
+                val card = card()
+                card.addView(avatar(service, 44))
+                val names = column().apply { setPadding(dp(12), 0, dp(6), 0) }
+                names.addView(label(account.name, 16f, bold = true))
+                names.addView(label("Tap to manage", 12f, Palette.muted))
+                names.setOnClickListener { manage(account) }
+                card.addView(names, lp(0, WRAP, 1f))
+                card.addView(android.widget.Switch(this@MainActivity).apply {
+                    contentDescription = "Show ${account.name} in grid"
+                    isChecked = account.inGrid
+                    setOnCheckedChangeListener { _, on ->
+                        store.update(account.copy(inGrid = on))
+                        if (!on) dropTile(account.id)
+                    }
+                })
+            }
         }
-        addView(pill("+  Add account", true) { addAccount() }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
     }
 
     private fun addAccount() {
@@ -323,6 +407,21 @@ class MainActivity : Activity() {
     // ---------- Prompts & settings ----------
 
     private fun promptsScreen() = list("Prompts", "Tap one to load it into the prompt box") {
+        addView(pill("+  New prompt", true) {
+            ask("New prompt", "") { store.addPrompt(it); show(2) }
+        }.lift(4), lp(MATCH, WRAP).apply { bottomMargin = dp(14) })
+        if (store.prompts.isEmpty()) {
+            section("Ideas to start with")
+            listOf(
+                "Give me 7 content ideas for this week.",
+                "Rewrite this so it is clearer and warmer:",
+                "Explain this simply, with one example:",
+            ).forEach { idea ->
+                val card = card()
+                card.addView(label(idea, 14f), lp(0, WRAP, 1f))
+                card.setOnClickListener { draft = idea; show(0) }
+            }
+        }
         store.prompts.forEach { prompt ->
             val card = card()
             card.addView(label(prompt.text, 14f).apply {
@@ -337,9 +436,6 @@ class MainActivity : Activity() {
                 }
             })
         }
-        addView(pill("+  New prompt", true) {
-            ask("New prompt", "") { store.addPrompt(it); show(2) }
-        }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
     }
 
     private fun settingsScreen() = list("Settings", "Version " + packageManager.getPackageInfo(packageName, 0).versionName) {
@@ -350,7 +446,7 @@ class MainActivity : Activity() {
             "Sending" to "Agentic fills the chat boxes. You tap send. Some sites limit scripts or multiple accounts, so check their terms.",
         ).forEach { (title, detail) ->
             val card = card()
-            val words = column()
+            val words = column().apply { setPadding(0, 0, dp(4), 0) }
             words.addView(label(title, 15f, bold = true))
             words.addView(label(detail, 13f, Palette.muted))
             card.addView(words, lp(0, WRAP, 1f))

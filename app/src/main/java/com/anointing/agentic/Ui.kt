@@ -12,15 +12,16 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 object Palette {
-    val bg = 0xFF0B0B14.toInt()
-    val surface = 0xFF151523.toInt()
-    val raised = 0xFF1F1F32.toInt()
-    val line = 0xFF2B2B44.toInt()
-    val text = 0xFFF4F3FF.toInt()
-    val muted = 0xFF9C9AB8.toInt()
-    val accent = 0xFF8B7CFF.toInt()
-    val accent2 = 0xFF5B8CFF.toInt()
-    val danger = 0xFFFF6B81.toInt()
+    val bg = 0xFFF6F5FC.toInt()
+    val surface = 0xFFFFFFFF.toInt()
+    val raised = 0xFFF0EEFA.toInt()
+    val line = 0xFFE8E6F4.toInt()
+    val text = 0xFF17152B.toInt()
+    val muted = 0xFF77738F.toInt()
+    val accent = 0xFF6C5CE7.toInt()
+    val accent2 = 0xFF4F8CFF.toInt()
+    val tint = 0xFFEDEAFF.toInt()
+    val danger = 0xFFE5484D.toInt()
 }
 
 const val MATCH = -1
@@ -39,7 +40,7 @@ fun Context.gradient(radius: Int) = GradientDrawable(
 ).apply { cornerRadius = dp(radius).toFloat() }
 
 fun ripple(content: GradientDrawable) =
-    RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, content)
+    RippleDrawable(ColorStateList.valueOf(0x226C5CE7), content, content)
 
 fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
 
@@ -66,11 +67,21 @@ fun Context.iconButton(icon: Int, description: String, size: Int = 36, onClick: 
         setOnClickListener { onClick() }
     }
 
+/** Soft drop shadow that follows the view's rounded background. */
+fun View.lift(level: Int = 2): View {
+    elevation = context.dp(level).toFloat()
+    if (android.os.Build.VERSION.SDK_INT >= 28) {
+        outlineAmbientShadowColor = 0xFF5B4FC4.toInt()
+        outlineSpotShadowColor = 0xFF5B4FC4.toInt()
+    }
+    return this
+}
+
 fun Context.pill(value: String, primary: Boolean, onClick: () -> Unit) =
-    label(value, 14f, Palette.text, true).apply {
+    label(value, 14f, if (primary) Palette.surface else Palette.accent, true).apply {
         gravity = Gravity.CENTER
         setPadding(dp(18), dp(11), dp(18), dp(11))
-        background = ripple(if (primary) gradient(24) else shape(Palette.raised, 24, Palette.line))
+        background = ripple(if (primary) gradient(24) else shape(Palette.tint, 24))
         setOnClickListener { onClick() }
     }
 
@@ -78,7 +89,7 @@ fun Context.pill(value: String, primary: Boolean, onClick: () -> Unit) =
 fun Context.avatar(service: Service, size: Int) =
     label(service.label.take(1), size / 2.4f, service.color, true).apply {
         gravity = Gravity.CENTER
-        background = shape((service.color and 0x00FFFFFF) or 0x33000000, size / 2, service.color)
+        background = shape((service.color and 0x00FFFFFF) or 0x1F000000, size / 2)
         layoutParams = lp(dp(size), dp(size))
     }
 

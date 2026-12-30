@@ -22,9 +22,12 @@ class Tile(private val host: MainActivity, val account: Account) : LinearLayout(
     var web: WebView = createWeb()
         private set
 
+    private val extras = mutableListOf<android.view.View>()
+
     init {
         orientation = VERTICAL
-        background = host.shape(Palette.surface, 18, Palette.line)
+        background = host.shape(Palette.surface, 20, Palette.line)
+        lift(3)
         clipToOutline = true
         setPadding(host.dp(1), host.dp(1), host.dp(1), host.dp(1))
 
@@ -35,13 +38,22 @@ class Tile(private val host: MainActivity, val account: Account) : LinearLayout(
             setPadding(host.dp(8), 0, 0, 0)
         }, lp(0, WRAP, 1f))
         if (account.service.google) {
-            header.addView(host.iconButton(R.drawable.ic_open, "Open in browser", 30) { host.openOutside(account.service) })
+            val open = host.iconButton(R.drawable.ic_open, "Open in browser", 30) { host.openOutside(account.service) }
+            extras.add(open)
+            header.addView(open)
         }
-        header.addView(host.iconButton(R.drawable.ic_reload, "Reload", 30) { web.reload() })
+        val reload = host.iconButton(R.drawable.ic_reload, "Reload", 30) { web.reload() }
+        extras.add(reload)
+        header.addView(reload)
         header.addView(host.iconButton(R.drawable.ic_expand, "Expand", 30) { host.toggleExpand(account.id) })
         addView(header, lp(MATCH, WRAP))
         body.addView(web, ViewGroup.LayoutParams(MATCH, MATCH))
         addView(body, lp(MATCH, 0, 1f))
+    }
+
+    /** Small tiles keep only the expand button so the name stays readable. */
+    fun setCompact(compact: Boolean) {
+        extras.forEach { it.visibility = if (compact) GONE else VISIBLE }
     }
 
     private fun createWeb(): WebView {
