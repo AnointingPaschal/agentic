@@ -157,6 +157,11 @@ class Store(context: Context) {
     /** The focused agent (full-screen pane), or null for the grid. */
     /** Worker mode: false = fill only (user taps send in each chat),
      *  true = fill + send after the user taps the shared prompt button. */
+    /** "direct" (your connection) or "proxy" (Oracle US exit). */
+    var proxyMode: String
+        get() = prefs.getString("proxyMode", "direct") ?: "direct"
+        set(value) { prefs.edit().putString("proxyMode", value).apply() }
+
     var workerSend: Boolean
         get() = prefs.getBoolean("workerSend", false)
         set(value) { prefs.edit().putBoolean("workerSend", value).apply() }

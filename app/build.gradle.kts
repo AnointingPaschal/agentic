@@ -13,7 +13,12 @@ android {
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0.$versionCode"
+        // Oracle proxy config is injected at build time from Actions secrets.
+        buildConfigField("String", "PROXY_HOST", "\"${System.getenv("AGENTIC_PROXY_HOST") ?: ""}\"")
+        buildConfigField("String", "PROXY_TOKEN", "\"${System.getenv("AGENTIC_PROXY_TOKEN") ?: ""}\"")
+        buildConfigField("String", "PROXY_FINGERPRINT", "\"${System.getenv("AGENTIC_PROXY_FINGERPRINT") ?: ""}\"")
     }
+    buildFeatures { buildConfig = true }
     signingConfigs {
         getByName("debug") {
             val shared = rootProject.file("signing/agentic.keystore")

@@ -24,6 +24,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import androidx.webkit.ProfileStore
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import java.util.concurrent.Executors
 import androidx.webkit.WebViewFeature
 
 class MainActivity : Activity() {
@@ -45,6 +48,8 @@ class MainActivity : Activity() {
     private var profilesSupported = false
     private var fullscreenAccountId: String? = null
     private val closedAccountIds = mutableSetOf<String>()
+    private val proxyTunnel = OracleProxyTunnel()
+    private var proxyLabel: android.widget.TextView? = null
 
     private val tabs = listOf(
         "Agents" to R.drawable.ic_grid,
@@ -71,6 +76,7 @@ class MainActivity : Activity() {
         root.addView(nav, lp(MATCH, WRAP))
         setContentView(root)
         show(0)
+        if (store.proxyMode == "proxy") applyProxyMode(reloadAfter = true)
     }
 
     override fun onPause() {
@@ -82,6 +88,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        proxyTunnel.stop()
         tiles.values.forEach { detach(it); it.destroy() }
         tiles.clear()
         super.onDestroy()
@@ -108,6 +115,7 @@ class MainActivity : Activity() {
         iconFrames.clear()
         recipientLabel = null
         workerLabel = null
+        proxyLabel = null
         tiles.values.forEach { detach(it) }
         content.removeAllViews()
         content.addView(
@@ -543,6 +551,29 @@ class MainActivity : Activity() {
         })
         wrap.addView(summary, lp(MATCH, WRAP))
 
+        // Routing strip: Direct (your connection) or Proxy (Oracle US exit).
+        val routing = row().apply {
+            background = shape(Palette.raised, 16, Palette.line)
+            setPadding(dp(12), dp(7), dp(8), dp(7))
+        }
+        proxyLabel = label(routingText(), 12f, Palette.text, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        routing.addView(proxyLabel, lp(0, WRAP, 1f))
+        listOf("direct" to "Direct", "proxy" to "Proxy").forEach { (mode, text) ->
+            val on = store.proxyMode == mode
+            routing.addView(label(text, 12f, if (on) Palette.surface else Palette.muted, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                background = ripple(if (on) gradient(13) else shape(Palette.surface, 13, Palette.line))
+                contentDescription = if (mode == "proxy") "Use Oracle proxy" else "Use direct connection"
+                layoutParams = lp(WRAP, WRAP).apply { marginStart = dp(6) }
+                setOnClickListener { setProxyMode(mode) }
+            })
+        }
+        wrap.addView(routing, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+
         // Worker strip: live job status, tap for the Worker panel.
         val workerStrip = row().apply {
             background = ripple(shape(Palette.raised, 16, Palette.line))
@@ -595,6 +626,77 @@ class MainActivity : Activity() {
         })
         wrap.addView(bar, lp(MATCH, WRAP))
         return wrap
+    }
+
+    private fun routingText(): String =
+        if (store.proxyMode == "proxy") "Proxy · Oracle US (Ashburn)"
+        else "Direct · your connection"
+
+    fun setProxyMode(mode: String) {
+        if (store.proxyMode == mode) return
+        store.proxyMode = mode
+        proxyLabel?.text = routingText()
+        applyProxyMode(reloadAfter = true)
+        show(0)
+    }
+
+    /**
+     * Proxy mode tunnels every account WebView through the Oracle server
+     * (US exit). It fails closed: if the tunnel cannot start, traffic is
+     * pointed at a dead local port and pages fail plainly — never Direct.
+     * Direct only happens when the user selects it.
+     */
+    private fun applyProxyMode(reloadAfter: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            if (store.proxyMode == "proxy") toast("Proxy is not supported by this device's WebView")
+            return
+        }
+        if (store.proxyMode == "direct") {
+            ProxyController.getInstance().clearProxyOverride(Executors.newSingleThreadExecutor()) {
+                runOnUiThread {
+                    proxyTunnel.stop()
+                    if (reloadAfter) reloadOpenTile()
+                }
+            }
+            return
+        }
+        if (BuildConfig.PROXY_HOST.isEmpty() || BuildConfig.PROXY_TOKEN.isEmpty()) {
+            toast("Proxy is not configured in this build")
+            store.proxyMode = "direct"
+            proxyLabel?.text = routingText()
+            return
+        }
+        Thread {
+            val port = runCatching {
+                proxyTunnel.start(BuildConfig.PROXY_HOST, 8443, BuildConfig.PROXY_TOKEN, BuildConfig.PROXY_FINGERPRINT)
+            }.getOrElse { -1 }
+            runOnUiThread {
+                if (store.proxyMode != "proxy") return@runOnUiThread
+                val rule = if (port > 0) "SOCKS://127.0.0.1:$port" else "SOCKS://127.0.0.1:9"
+                val config = ProxyConfig.Builder()
+                    .addProxyRule(rule)
+                    .addBypassRule("127.0.0.1")
+                    .addBypassRule("localhost")
+                    .build()
+                ProxyController.getInstance().setProxyOverride(
+                    config, Executors.newSingleThreadExecutor()
+                ) {
+                    runOnUiThread {
+                        if (port > 0) {
+                            toast("Proxy on · Oracle US (Ashburn)")
+                        } else {
+                            toast("Proxy could not start · pages blocked, not Direct")
+                        }
+                        if (reloadAfter) reloadOpenTile()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun reloadOpenTile() {
+        val account = openService?.let { store.activeAccount(it) } ?: return
+        tiles[account.id]?.reload()
     }
 
     private fun workerStatusText(): String =
@@ -1071,6 +1173,7 @@ class MainActivity : Activity() {
         iconFrames.clear()
         recipientLabel = null
         workerLabel = null
+        proxyLabel = null
         tiles.values.forEach { detach(it) }
         content.removeAllViews()
         content.addView(view, ViewGroup.LayoutParams(MATCH, MATCH))

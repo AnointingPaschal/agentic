@@ -30,6 +30,10 @@ jobs:
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Agentic"
           fi
       - run: gradle :app:assembleDebug --no-daemon
+        env:
+          AGENTIC_PROXY_HOST: ${{ secrets.AGENTIC_PROXY_HOST }}
+          AGENTIC_PROXY_TOKEN: ${{ secrets.AGENTIC_PROXY_TOKEN }}
+          AGENTIC_PROXY_FINGERPRINT: ${{ secrets.AGENTIC_PROXY_FINGERPRINT }}
       - run: cp app/build/outputs/apk/debug/app-debug.apk agentic.apk
       - uses: actions/upload-artifact@v4
         with:
