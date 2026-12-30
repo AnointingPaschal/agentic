@@ -42,7 +42,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         private set
     var web: WebView? = null
         private set
-    var isFocused = false
+    var focusedPane = false
         private set
 
     private val body = FrameLayout(host)
@@ -151,7 +151,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             else -> Palette.warning
         }
         statusDot.background = host.shape(dotColor, 4)
-        background = host.shape(Palette.surface, 20, if (isFocused) Palette.accent else Palette.line)
+        background = host.shape(Palette.surface, 20, if (focusedPane) Palette.accent else Palette.line)
         val on = host.isRecipient(service)
         recipientPill.text = if (on) "✓ Send" else "Send"
         recipientPill.setTextColor(if (on) Palette.surface else Palette.muted)
@@ -169,7 +169,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
 
     /** Focused = full-screen pane; otherwise it sits in the vertical grid. */
     fun setFocused(focused: Boolean) {
-        isFocused = focused
+        focusedPane = focused
         focusButton.setImageResource(if (focused) R.drawable.ic_close else R.drawable.ic_expand)
         focusButton.contentDescription = if (focused) "Back to grid" else "Focus ${service.label}"
         body.visibility = VISIBLE
