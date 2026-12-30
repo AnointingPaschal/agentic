@@ -1,7 +1,6 @@
 package com.anointing.agentic
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -105,6 +104,7 @@ class MainActivity : Activity() {
         setContentView(root)
         show(0)
         if (store.proxyMode == "proxy") applyProxyMode(reloadAfter = true)
+        handleOAuthReturn(intent)
     }
 
     override fun onPause() {
@@ -667,22 +667,15 @@ class MainActivity : Activity() {
     }
 
     private fun addGoogleIdentity(service: Service, account: Account, preset: String = "") {
-        val input = EditText(this).apply {
-            hint = "Google email or name, e.g. onespiritgate@gmail.com"
-            setText(preset)
-            setSingleLine(true)
+        styledInput(
+            "Add Google account",
+            "Label it, then sign in once in the pane. After that, this sign-in can be served to any grid account.",
+            "Google email or name, e.g. onespiritgate@gmail.com", preset,
+            positive = "Sign in"
+        ) { label ->
+            val identity = store.addGoogleIdentity(label)
+            serveGoogleIdentity(service, account, identity, signIn = true)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Add Google account")
-            .setMessage("Label it, then sign in once in the pane. After that, this sign-in can be served to any grid account.")
-            .setView(input)
-            .setPositiveButton("Sign in") { _, _ ->
-                val label = input.text.toString().trim().ifEmpty { "Google account" }
-                val identity = store.addGoogleIdentity(label)
-                serveGoogleIdentity(service, account, identity, signIn = true)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun serveGoogleIdentity(
@@ -705,38 +698,41 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Google OAuth (Sign in with Google via Credential Manager).
-     * Needs a Web client ID from his Google Cloud project, with an Android
-     * OAuth client registered for package com.anointing.agentic + the
-     * signing SHA-1 shown in the setup dialog. OAuth verifies the Google
-     * identity; the shared profile then signs into Google web once and is
-     * served across grids (OAuth tokens alone cannot create a Flow/Gemini
-     * web session — Google does not allow that).
+     * Google OAuth in the backend (agentic-auth Worker): the client secret
+     * lives only on the server. Mobile opens the backend start URL in the
+     * browser; Google redirects to the backend, which exchanges the code,
+     * verifies the identity, and returns a session via agentic://oauth.
+     * If a Web client ID is saved, Credential Manager is used instead and
+     * its ID token is verified by the backend.
      */
     private fun googleOAuth(service: Service, account: Account) {
+        pendingOAuth = service to account
         val clientId = store.googleWebClientId
         if (clientId.isBlank() || !clientId.endsWith(".apps.googleusercontent.com")) {
-            val input = EditText(this).apply {
-                hint = "xxxx.apps.googleusercontent.com"
-                setText(clientId)
-                setSingleLine(true)
+            showSheet { dialog ->
+                sheetHeader(null, "Sign in with Google",
+                    "OAuth runs in the Agentic backend. Continue in your browser, pick your Google account, and you will be returned here signed in.")
+                addView(pill("Continue with Google", true) {
+                    dialog.dismiss()
+                    open("https://agentic-auth.mygracepad.workers.dev/oauth/google/start?platform=mobile&return=agentic://oauth")
+                }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(10) })
+                addView(pill("Use phone account picker instead", false) {
+                    dialog.dismiss()
+                    styledInput(
+                        "Google OAuth setup (one time)",
+                        "Android OAuth client: package com.anointing.agentic, SHA-1 " +
+                            BuildConfig.SIGNING_SHA1.ifEmpty { "(in Settings)" } +
+                            ". Then paste the Web OAuth Client ID from the same Google Cloud project.",
+                        "xxxx.apps.googleusercontent.com", clientId,
+                        positive = "Save and sign in"
+                    ) { value ->
+                        store.googleWebClientId = value
+                        googleOAuth(service, account)
+                    }
+                }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+                addView(pill("Cancel", false) { dialog.dismiss() },
+                    lp(MATCH, WRAP).apply { topMargin = dp(8) })
             }
-            AlertDialog.Builder(this)
-                .setTitle("Google OAuth setup (one time)")
-                .setMessage(
-                    "In Google Cloud Console, in one project:\n" +
-                    "1. Create an Android OAuth client: package com.anointing.agentic, SHA-1 " +
-                    BuildConfig.SIGNING_SHA1.ifEmpty { "(shown in Settings after this build)" } + "\n" +
-                    "2. Create a Web OAuth client and paste its Client ID here.\n\n" +
-                    "Then Sign in with Google shows your phone's Google accounts."
-                )
-                .setView(input)
-                .setPositiveButton("Save and sign in") { _, _ ->
-                    store.googleWebClientId = input.text.toString().trim()
-                    if (store.googleWebClientId.isNotBlank()) googleOAuth(service, account)
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
             return
         }
         val option = GetGoogleIdOption.Builder()
@@ -744,9 +740,7 @@ class MainActivity : Activity() {
             .setServerClientId(clientId)
             .setAutoSelectEnabled(false)
             .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(option)
-            .build()
+        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
         CredentialManager.create(this).getCredentialAsync(
             this, request, CancellationSignal(),
             { runnable -> runOnUiThread(runnable) },
@@ -757,21 +751,61 @@ class MainActivity : Activity() {
                         credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
                     ) {
                         val google = GoogleIdTokenCredential.createFrom(credential.data)
-                        val email = google.id
-                        val identity = store.googleIdentities.firstOrNull { it.label == email }
-                            ?: store.addGoogleIdentity(email)
-                        toast("Google OAuth verified: $email")
-                        serveGoogleIdentity(service, account, identity, signIn = true)
-                    } else {
-                        toast("Unexpected credential type from Google")
-                    }
+                        verifyWithBackend(service, account, google.idToken, google.id)
+                    } else toast("Unexpected credential type from Google")
                 }
-
                 override fun onError(e: GetCredentialException) {
                     toast("Google OAuth failed: ${e.message ?: e.type}")
                 }
             }
         )
+    }
+
+    private var pendingOAuth: Pair<Service, Account>? = null
+
+    private fun verifyWithBackend(service: Service, account: Account, idToken: String, email: String) {
+        Thread {
+            val token = try {
+                val connection = URL("https://agentic-auth.mygracepad.workers.dev/oauth/google/verify")
+                    .openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.setRequestProperty("content-type", "application/json")
+                connection.doOutput = true
+                connection.outputStream.use {
+                    it.write(JSONObject().put("idToken", idToken).toString().toByteArray())
+                }
+                val text = connection.inputStream.bufferedReader().use { it.readText() }
+                JSONObject(text).optString("token")
+            } catch (_: Exception) { "" }
+            runOnUiThread {
+                if (token.isNotEmpty()) store.backendToken = token
+                val identity = store.googleIdentities.firstOrNull { it.label == email }
+                    ?: store.addGoogleIdentity(email)
+                toast(if (token.isNotEmpty()) "Google OAuth verified by backend: $email"
+                      else "Google identity saved: $email (backend verify unavailable)")
+                serveGoogleIdentity(service, account, identity, signIn = true)
+            }
+        }.start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthReturn(intent)
+    }
+
+    private fun handleOAuthReturn(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "agentic" || data.host != "oauth") return
+        val token = data.getQueryParameter("token").orEmpty()
+        val email = data.getQueryParameter("email").orEmpty()
+        if (token.isNotEmpty()) store.backendToken = token
+        if (email.isBlank()) return
+        val identity = store.googleIdentities.firstOrNull { it.label == email }
+            ?: store.addGoogleIdentity(email)
+        val pending = pendingOAuth
+        toast("Signed in with Google: $email")
+        if (pending != null) serveGoogleIdentity(pending.first, pending.second, identity, signIn = true)
     }
 
     private fun findPhoneGoogleAccounts(service: Service, account: Account) {
@@ -2017,12 +2051,11 @@ class MainActivity : Activity() {
             return
         }
         if (!store.hasBrainOrMemory(service)) {
-            AlertDialog.Builder(this)
-                .setTitle("Nothing to continue with yet")
-                .setMessage("Set ${service.label}'s brain first, or save a reply to its memory.")
-                .setPositiveButton("Open brain") { _, _ -> showBrain(service) }
-                .setNegativeButton("Cancel", null)
-                .show()
+            styledConfirm(
+                "Nothing to continue with yet",
+                "Set ${service.label}'s brain first, or save a reply to its memory.",
+                "Open brain"
+            ) { showBrain(service) }
             return
         }
         val text = store.continueText(service)
@@ -2065,32 +2098,57 @@ class MainActivity : Activity() {
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-    private fun ask(title: String, value: String, done: (String) -> Unit) {
-        val input = EditText(this).apply { setText(value) }
-        val frame = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
-        AlertDialog.Builder(this).setTitle(title).setView(frame)
-            .setPositiveButton("Save") { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done) }
-            .setNegativeButton("Cancel", null).show()
-    }
-
-    private fun askLong(title: String, value: String, done: (String) -> Unit) {
-        val input = EditText(this).apply {
-            setText(value)
-            hint = "Paste or type here…"
-            minLines = 5
-            gravity = Gravity.TOP or Gravity.START
+    /** Every modal is a styled Agentic bottom sheet — no stock dialogs. */
+    private fun styledInput(
+        title: String, subtitle: String, hint: String, value: String,
+        multiline: Boolean = false, positive: String = "Save",
+        done: (String) -> Unit,
+    ) {
+        showSheet { dialog ->
+            sheetHeader(null, title, subtitle)
+            val input = EditText(this@MainActivity).apply {
+                this.hint = hint
+                setText(value)
+                textSize = 15f
+                setTextColor(Palette.text)
+                setHintTextColor(Palette.muted)
+                background = shape(Palette.raised, 16, Palette.line)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                if (multiline) {
+                    minLines = 5
+                    gravity = Gravity.TOP or Gravity.START
+                } else setSingleLine(true)
+            }
+            addView(input, lp(MATCH, WRAP).apply { topMargin = dp(6) })
+            addView(pill(positive, true) {
+                val text = input.text.toString().trim()
+                dialog.dismiss()
+                if (text.isNotEmpty()) done(text)
+            }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(14) })
+            addView(pill("Cancel", false) { dialog.dismiss() },
+                lp(MATCH, WRAP).apply { topMargin = dp(8) })
+            input.requestFocus()
         }
-        val frame = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
-        AlertDialog.Builder(this).setTitle(title).setView(frame)
-            .setPositiveButton("Save") { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done) }
-            .setNegativeButton("Cancel", null).show()
     }
 
-    private fun confirm(message: String, done: () -> Unit) {
-        AlertDialog.Builder(this).setMessage(message)
-            .setPositiveButton("Yes") { _, _ -> done() }
-            .setNegativeButton("Cancel", null).show()
+    private fun styledConfirm(title: String, message: String, positive: String, done: () -> Unit) {
+        showSheet { dialog ->
+            sheetHeader(null, title, message)
+            addView(pill(positive, true) { dialog.dismiss(); done() }.lift(4),
+                lp(MATCH, WRAP).apply { topMargin = dp(10) })
+            addView(pill("Cancel", false) { dialog.dismiss() },
+                lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        }
     }
+
+    private fun ask(title: String, value: String, done: (String) -> Unit) =
+        styledInput(title, "", "", value, done = done)
+
+    private fun askLong(title: String, value: String, done: (String) -> Unit) =
+        styledInput(title, "", "Paste or type here…", value, multiline = true, done = done)
+
+    private fun confirm(message: String, done: () -> Unit) =
+        styledConfirm("Are you sure?", message, "Yes", done)
 
     fun chooseFile(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
         fileCallback?.onReceiveValue(null)

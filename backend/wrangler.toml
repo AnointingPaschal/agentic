@@ -1,0 +1,6 @@
+name = "agentic-auth"
+main = "worker.js"
+compatibility_date = "2026-12-30"
+# Secrets: wrangler secret put GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / SESSION_SECRET
+# Google Cloud Web OAuth client redirect URI:
+#   https://agentic-auth.<your-subdomain>.workers.dev/oauth/google/callback

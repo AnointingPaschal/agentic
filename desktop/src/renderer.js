@@ -209,7 +209,6 @@ $('checkBtn').onclick = async () => {
 
 // Google sign-in / OAuth
 function renderGoogle() {
-  $('oauthClientId').value = store.oauthClientId;
   $('googleList').innerHTML = store.google.map(g =>
     `<div class="chip" style="margin:4px 0">${g.label}<button data-serve="${g.id}">Serve to ${active()?.name||'account'}</button></div>`).join('');
   document.querySelectorAll('[data-serve]').forEach(b => b.onclick = () => serveGoogle(b.dataset.serve, false));
@@ -226,19 +225,103 @@ $('googleAdd').onclick = () => {
   const g = { id:'google-'+Date.now(), label };
   store.google.push(g); save(); serveGoogle(g.id, true);
 };
-$('googleOAuth').onclick = () => {
-  const clientId = $('oauthClientId').value.trim();
-  if (!clientId.endsWith('.apps.googleusercontent.com')) {
-    alert('Paste your Desktop OAuth Client ID first (Google Cloud Console → Credentials → Desktop app).');
-    return;
-  }
-  store.oauthClientId = clientId; save();
-  const redirect = 'http://127.0.0.1:8765/oauth2callback';
-  const url = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=' + encodeURIComponent(clientId) +
-    '&redirect_uri=' + encodeURIComponent(redirect) +
-    '&response_type=code&scope=' + encodeURIComponent('openid email profile') +
-    '&access_type=offline&prompt=select_account';
-  window.open(url, '_blank');
-  alert('Google OAuth opened in your browser. After approving, add the same Google email below with "Add + sign in" — the saved profile then serves that sign-in to every grid account.');
-};
 openActive();
+
+// ---- Logos/icons, brain/memory/prompts/settings, backend OAuth ----
+const favicon = host => `https://www.google.com/s2/favicons?domain=${host}&sz=64`;
+const G_LOGO = `<svg width="13" height="13" viewBox="0 0 48 48" style="vertical-align:-2px"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>`;
+document.getElementById('gLogo').innerHTML = G_LOGO;
+store.brains ||= {}; store.memories ||= {}; store.prompts ||= []; store.backendToken ||= '';
+const brain = () => store.brains[store.agent] || {name:service().label, role:'', instructions:''};
+const memories = () => store.memories[store.agent] || [];
+function decorateLogos() {
+  document.querySelectorAll('.card[data-id] b').forEach(b => {
+    if (!b.querySelector('img')) b.innerHTML = `<img src="${favicon(service().host)}" width="16" height="16" style="vertical-align:-3px;border-radius:4px"> ` + b.textContent;
+  });
+  const t = $('paneTitle');
+  t.innerHTML = `<img src="${favicon(service().host)}" width="16" height="16" style="vertical-align:-3px;border-radius:4px"> ${brain().name || service().label}`;
+}
+const _render = render;
+render = function() { _render(); decorateLogos(); };
+$('brainBtn').onclick = () => {
+  const b = brain();
+  $('brainTitle').textContent = service().label + ' brain';
+  $('brainName').value = b.name; $('brainRole').value = b.role; $('brainInstructions').value = b.instructions;
+  $('brainDialog').showModal();
+};
+$('brainSave').onclick = () => {
+  store.brains[store.agent] = {name:$('brainName').value, role:$('brainRole').value, instructions:$('brainInstructions').value};
+  save(); $('brainDialog').close(); render();
+};
+$('continueBtn').onclick = async () => {
+  const b = brain(), mem = memories();
+  const text = [b.instructions, mem.slice(0,5).map(m=>m.text).join('\n'), 'Continue from where we stopped.'].filter(Boolean).join('\n\n');
+  $('brainDialog').close();
+  await view.executeJavaScript(FILL_JS(text)).catch(()=>{});
+};
+function renderMemory() {
+  $('memoryList').innerHTML = memories().length
+    ? memories().map((m,i)=>`<div class="chip" style="display:block;margin:4px 0">${m.kind}: ${m.text.slice(0,160)} <button data-delmem="${i}">✕</button></div>`).join('')
+    : 'No memory yet. Prompts you send and replies you save appear here.';
+  document.querySelectorAll('[data-delmem]').forEach(b=>b.onclick=()=>{memories().splice(+b.dataset.delmem,1);save();renderMemory();});
+}
+$('memoryBtn').onclick = () => { renderMemory(); $('memoryDialog').showModal(); };
+$('saveReplyBtn').onclick = async () => {
+  const selected = await view.executeJavaScript('window.getSelection().toString()').catch(()=>'');
+  const text = (selected || '').trim() || prompt('Paste the reply to save:') || '';
+  if (!text.trim()) return;
+  (store.memories[store.agent] ||= []).unshift({kind:'REPLY', text:text.trim(), at:Date.now()});
+  save(); renderMemory();
+};
+$('exportMemoryBtn').onclick = () => {
+  const blob = new Blob([memories().map(m=>`${m.kind}: ${m.text}`).join('\n\n')], {type:'text/plain'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = service().label + '-memory.txt'; a.click();
+};
+$('clearMemoryBtn').onclick = () => { store.memories[store.agent] = []; save(); renderMemory(); };
+function renderPrompts() {
+  $('promptsList').innerHTML = store.prompts.length
+    ? store.prompts.map((p,i)=>`<div class="chip" style="display:block;margin:4px 0"><button data-usep="${i}">Use</button> ${p.slice(0,120)} <button data-delp="${i}">✕</button></div>`).join('')
+    : 'No saved prompts yet.';
+  document.querySelectorAll('[data-usep]').forEach(b=>b.onclick=()=>{$('prompt').value=store.prompts[+b.dataset.usep];$('promptsDialog').close();});
+  document.querySelectorAll('[data-delp]').forEach(b=>b.onclick=()=>{store.prompts.splice(+b.dataset.delp,1);save();renderPrompts();});
+}
+$('promptsBtn').onclick = $('savedBtn').onclick = () => { renderPrompts(); $('promptsDialog').showModal(); };
+$('addPromptBtn').onclick = () => {
+  const v = $('newPrompt').value.trim() || $('prompt').value.trim();
+  if (v) { store.prompts.unshift(v); save(); $('newPrompt').value=''; renderPrompts(); }
+};
+$('settingsBtn').onclick = () => {
+  $('settingsBody').innerHTML =
+    `<b>Agents:</b> Muse, ChatGPT, Claude, Gemini, Flow — many accounts each, separate partitions.<br>` +
+    `<b>Worker:</b> ticked accounts of the active agent only, fill only / fill + send, attachment-only send.<br>` +
+    `<b>Proxy:</b> ${store.mode==='proxy' ? store.proxyRules : 'Direct'} · anonymity Check in header.<br>` +
+    `<b>Google OAuth:</b> backend agentic-auth.mygracepad.workers.dev ${store.backendToken ? '· signed in' : ''}<br>` +
+    `<b>Passwords:</b> typed into real sites only, never read or stored.`;
+  $('settingsDialog').showModal();
+};
+// Record sent prompts to memory (wrap send)
+const _send = $('sendBtn').onclick;
+$('sendBtn').onclick = async () => {
+  const text = $('prompt').value.trim();
+  await _send();
+  if (text) { (store.memories[store.agent] ||= []).unshift({kind:'PROMPT', text, at:Date.now()}); save(); }
+};
+// Backend Google OAuth
+$('googleOAuth').onclick = () => {
+  const url = 'https://agentic-auth.mygracepad.workers.dev/oauth/google/start?platform=desktop&return=' +
+    encodeURIComponent('http://127.0.0.1:8765/oauth2callback');
+  window.open(url, '_blank');
+};
+if (window.agenticDesktop.onOAuthResult) {
+  window.agenticDesktop.onOAuthResult(({token, email}) => {
+    if (token) store.backendToken = token;
+    if (email) {
+      let g = store.google.find(x => x.label === email);
+      if (!g) { g = {id:'google-'+Date.now(), label:email}; store.google.push(g); }
+      save(); serveGoogle(g.id, true);
+      alert('Signed in with Google: ' + email);
+    }
+  });
+}
+render();

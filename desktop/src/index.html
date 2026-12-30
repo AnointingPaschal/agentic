@@ -5,40 +5,40 @@
 <title>Agentic</title>
 <style>
   * { box-sizing: border-box; font-family: Inter, "Segoe UI", system-ui, sans-serif; }
-  body { margin:0; background:#f4f4fb; color:#1c1c28; height:100vh; display:flex; flex-direction:column; }
-  header { display:flex; align-items:center; gap:16px; padding:14px 20px 8px; }
-  .logo { width:44px;height:44px;border-radius:14px;background:#fff;display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:9px;box-shadow:0 4px 14px rgba(60,50,160,.12); }
+  body { margin:0; font-size:12px; background:#f4f4fb; color:#1c1c28; height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:8px; padding:7px 12px 4px; }
+  .logo { width:28px;height:28px;border-radius:14px;background:#fff;display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:9px;box-shadow:0 4px 14px rgba(60,50,160,.12); }
   .logo i{border-radius:4px} .logo i:nth-child(1){background:#7c6cff}.logo i:nth-child(2){background:#2dd4bf}.logo i:nth-child(3){background:#f59e0b}.logo i:nth-child(4){background:#ec4899}
-  h1{font-size:24px;margin:0} .sub{color:#6b6b7d;font-size:13px}
+  h1{font-size:16px;margin:0} .sub{color:#6b6b7d;font-size:11px}
   .spacer{flex:1}
   select,button,input,textarea{font:inherit}
-  .pill{border:1px solid #d9d7f2;background:#fff;border-radius:999px;padding:8px 16px;cursor:pointer;font-weight:600;color:#5b4ee6}
+  .pill{border:1px solid #d9d7f2;background:#fff;border-radius:999px;padding:4px 10px;font-size:11px;cursor:pointer;font-weight:600;color:#5b4ee6}
   .pill.on{background:#5b4ee6;color:#fff;border-color:#5b4ee6}
   .seg{display:flex;background:#fff;border:1px solid #d9d7f2;border-radius:999px;padding:3px}
-  .seg button{border:0;background:transparent;border-radius:999px;padding:6px 16px;cursor:pointer;font-weight:600;color:#6b6b7d}
+  .seg button{border:0;background:transparent;border-radius:999px;padding:3px 10px;font-size:11px;cursor:pointer;font-weight:600;color:#6b6b7d}
   .seg button.on{background:#5b4ee6;color:#fff}
-  #accounts{display:flex;gap:12px;padding:8px 20px;overflow-x:auto}
-  .card{min-width:150px;background:#fff;border:2px solid transparent;border-radius:18px;padding:14px;cursor:pointer;box-shadow:0 4px 14px rgba(60,50,160,.08)}
+  #accounts{display:flex;gap:8px;padding:5px 12px;overflow-x:auto}
+  .card{min-width:112px;background:#fff;border:2px solid transparent;border-radius:14px;padding:8px;cursor:pointer;box-shadow:0 4px 14px rgba(60,50,160,.08)}
   .card.open{border-color:#5b4ee6;background:#efedff}
   .card b{display:block;margin:8px 0 2px}.card small{color:#6b6b7d}
   .card .send{float:right;font-size:12px;border:1px solid #d9d7f2;border-radius:999px;padding:3px 10px;background:#fff;cursor:pointer}
   .card .send.on{background:#5b4ee6;color:#fff}
-  main{flex:1;margin:4px 20px 0;background:#fff;border:1px solid #e3e1f5;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
-  #paneHead{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #eee}
+  main{flex:1;margin:2px 12px 0;background:#fff;border:1px solid #e3e1f5;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  #paneHead{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid #eee}
   #paneHead .spacer{flex:1}
-  .icon{width:36px;height:36px;border-radius:50%;border:0;background:#efedff;cursor:pointer;font-size:16px}
+  .icon{width:26px;height:26px;border-radius:50%;border:0;background:#efedff;cursor:pointer;font-size:16px}
   webview{flex:1;width:100%}
-  footer{padding:10px 20px 16px}
+  footer{padding:5px 12px 8px}
   #fillLine{color:#6b6b7d;font-size:13px;margin:2px 4px 8px;display:flex;justify-content:space-between}
   #worker{background:#efedff;border-radius:14px;padding:9px 14px;font-size:13px;margin-bottom:8px;display:flex;justify-content:space-between}
   #chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
   .chip{background:#efedff;border:1px solid #5b4ee6;border-radius:12px;padding:5px 10px;font-size:12px;display:flex;gap:8px;align-items:center}
   .chip img{width:34px;height:34px;object-fit:cover;border-radius:8px}
   #composer{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid #d9d7f2;border-radius:999px;padding:6px}
-  #composer textarea{flex:1;border:0;outline:0;resize:none;height:24px;font-size:15px}
-  .round{width:44px;height:44px;border-radius:50%;border:0;background:#efedff;cursor:pointer;font-size:18px}
+  #composer textarea{flex:1;border:0;outline:0;resize:none;height:18px;font-size:12px}
+  .round{width:30px;height:30px;border-radius:50%;border:0;background:#efedff;cursor:pointer;font-size:18px}
   #sendBtn{background:#5b4ee6;color:#fff}
-  dialog{border:0;border-radius:22px;padding:24px;width:480px;max-width:92vw;box-shadow:0 24px 60px rgba(30,20,90,.25)}
+  dialog{border:0;border-radius:18px;padding:16px;width:440px;font-size:12px;max-width:92vw;box-shadow:0 24px 60px rgba(30,20,90,.25)}
   dialog h2{margin-top:0} dialog input{width:100%;padding:11px;border:1px solid #d9d7f2;border-radius:12px;margin:8px 0}
   .row{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}
   .muted{color:#6b6b7d;font-size:13px;line-height:1.5}
@@ -49,7 +49,11 @@
   <div class="logo"><i></i><i></i><i></i><i></i></div>
   <div><h1>Agentic</h1><div class="sub" id="subtitle"></div></div>
   <div class="spacer"></div>
-  <button class="pill" id="googleBtn">G&nbsp; Google</button>
+  <button class="pill" id="brainBtn">Brain</button>
+  <button class="pill" id="memoryBtn">Memory</button>
+  <button class="pill" id="promptsBtn">Prompts</button>
+  <button class="pill" id="settingsBtn">Settings</button>
+  <button class="pill" id="googleBtn"><span id="gLogo"></span> Google</button>
   <button class="pill" id="checkBtn">Check</button>
   <div class="seg"><button id="directBtn">Direct</button><button id="proxyBtn">Proxy</button></div>
   <select id="agentSelect" class="pill"></select>
@@ -70,7 +74,7 @@
   <div id="worker"><span id="workerText">Worker idle</span><button class="pill" id="modeBtn">Fill + send</button></div>
   <div id="chips"></div>
   <div id="composer">
-    <button class="round" id="attachBtn" title="Attach images/files">📎</button>
+    <button class="round" id="savedBtn" title="Saved prompts">🔖</button><button class="round" id="attachBtn" title="Attach images/files">📎</button>
     <textarea id="prompt" placeholder="Ask your agents…"></textarea>
     <button class="round" id="micBtn" title="Voice prompt">🎙</button>
     <button class="round" id="sendBtn" title="Send to ticked accounts">➤</button>
@@ -80,9 +84,8 @@
 <dialog id="googleDialog">
   <h2>Google sign-in</h2>
   <p class="muted">Sign in once in a saved Google profile, then serve it to any grid account.
-  Desktop OAuth: create a Desktop OAuth client in Google Cloud, paste its Client ID, and Agentic opens
-  Google's sign-in in your browser flow. OAuth verifies identity; the shared profile keeps the web sign-in for Flow/Gemini.</p>
-  <input id="oauthClientId" placeholder="Desktop OAuth Client ID (xxxx.apps.googleusercontent.com)">
+  OAuth runs in the Agentic backend (agentic-auth Worker) — the client secret never ships in the app. Continue in your browser and you return here signed in. The shared profile keeps the web sign-in for Flow/Gemini.</p>
+  
   <input id="googleLabel" placeholder="Google email / label">
   <div id="googleList"></div>
   <div class="row">
@@ -101,5 +104,27 @@
 <dialog id="checkDialog"><h2>Anonymity check</h2><div id="checkBody" class="muted">Checking…</div>
   <div class="row"><button class="pill on" onclick="document.getElementById('checkDialog').close()">Close</button></div></dialog>
 <script src="renderer.js"></script>
+<dialog id="brainDialog"><h2 id="brainTitle">Brain</h2>
+  <input id="brainName" placeholder="Name"><input id="brainRole" placeholder="Role">
+  <textarea id="brainInstructions" rows="6" style="width:100%" placeholder="Instructions"></textarea>
+  <div class="row"><button class="pill" onclick="brainDialog.close()">Cancel</button>
+  <button class="pill" id="continueBtn">Continue here</button>
+  <button class="pill on" id="brainSave">Save brain</button></div></dialog>
+<dialog id="memoryDialog"><h2>Memory</h2><div id="memoryList" class="muted"></div>
+  <div class="row"><button class="pill" id="saveReplyBtn">Save selected reply</button>
+  <button class="pill" id="exportMemoryBtn">Export</button>
+  <button class="pill" id="clearMemoryBtn">Delete all</button>
+  <button class="pill on" onclick="memoryDialog.close()">Close</button></div></dialog>
+<dialog id="promptsDialog"><h2>Saved prompts</h2><div id="promptsList" class="muted"></div>
+  <input id="newPrompt" placeholder="New saved prompt">
+  <div class="row"><button class="pill" onclick="promptsDialog.close()">Close</button>
+  <button class="pill on" id="addPromptBtn">Add prompt</button></div></dialog>
+<dialog id="settingsDialog"><h2>Settings</h2><div class="muted" id="settingsBody"></div>
+  <div class="row"><button class="pill on" onclick="settingsDialog.close()">Close</button></div></dialog>
+<dialog id="accountDialog"><h2 id="accountTitle">Account</h2>
+  <input id="accountName" placeholder="Account name">
+  <div class="row"><button class="pill" id="deleteAccountBtn">Delete</button>
+  <button class="pill" onclick="accountDialog.close()">Cancel</button>
+  <button class="pill on" id="renameAccountBtn">Save</button></div></dialog>
 </body>
 </html>

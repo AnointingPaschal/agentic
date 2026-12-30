@@ -176,6 +176,10 @@ class Store(context: Context) {
     }
 
     /** Google OAuth Web client ID (server client) for Sign in with Google. */
+    var backendToken: String
+        get() = prefs.getString("backendToken", "") ?: ""
+        set(value) { prefs.edit().putString("backendToken", value).apply() }
+
     var googleWebClientId: String
         get() = prefs.getString("googleWebClientId", "") ?: ""
         set(value) { prefs.edit().putString("googleWebClientId", value.trim()).apply() }
