@@ -514,7 +514,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addAccount(service: Service?) {
+    fun addAccount(service: Service?) {
         if (service == null) {
             val services = Service.values()
             AlertDialog.Builder(this).setTitle("Add account for which agent?")
