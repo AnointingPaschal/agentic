@@ -14,4 +14,4 @@ Needs Android 8+ and an up-to-date Android System WebView.
 - The prompt box fills chats. You tap send.
 - Gemini and Flow may refuse sign-in inside the app. The arrow button opens them in your browser.
 - Scripted filling and multiple accounts may break a site's terms. Check them and use your own accounts.
-- Builds are signed with a cached test key. If GitHub drops the cache (after about a week without builds), uninstall before updating; logins are lost. Add a permanent signing key before relying on it.
+- Builds are signed with a key kept in the Actions cache. If GitHub drops the cache (after about a week without builds), uninstall before updating; logins are lost. Add a permanent signing key before relying on it.

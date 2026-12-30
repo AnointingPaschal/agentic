@@ -14,6 +14,12 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0.$versionCode"
     }
+    signingConfigs {
+        getByName("debug") {
+            val shared = rootProject.file("signing/agentic.keystore")
+            if (shared.exists()) storeFile = shared
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

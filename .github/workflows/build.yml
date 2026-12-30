@@ -17,11 +17,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      # Keeps the same test signing key between builds so updates install over the old app.
+      # One signing key, kept in the Actions cache, so updates install over the old app.
       - uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: agentic-debug-keystore-v1
+          path: signing/agentic.keystore
+          key: agentic-signing-v2
+      - name: Create signing key on first run
+        run: |
+          if [ ! -f signing/agentic.keystore ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore signing/agentic.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Agentic"
+          fi
       - run: gradle :app:assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk agentic.apk
       - uses: actions/upload-artifact@v4
