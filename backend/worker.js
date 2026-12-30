@@ -28,10 +28,16 @@ async function googleUserFromIdToken(env, idToken) {
   if (env.GOOGLE_CLIENT_ID && info.aud !== env.GOOGLE_CLIENT_ID) return null;
   return { sub: info.sub, email: info.email, name: info.name, picture: info.picture };
 }
+
+const page = (title, body) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Agentic</title><style>body{font-family:system-ui,sans-serif;margin:0;background:#f6f7fb;color:#171a26}main{max-width:720px;margin:0 auto;padding:48px 20px}h1{font-size:34px}p,li{line-height:1.65;color:#3c4257}a{color:#5b4ee6}.card{background:#fff;border:1px solid #e3e6f2;border-radius:20px;padding:24px}</style></head><body><main><div class="card"><h1>${title}</h1>${body}<p><a href="/">Home</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p></div></main></body></html>`, {headers:{'content-type':'text/html;charset=utf-8'}});
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return json({});
+    if (url.pathname === '/') return page('Agentic', '<p>Agentic is a multi-account workspace for AI agents (Muse, ChatGPT, Claude, Gemini and Flow) on Android and desktop. Each agent has one shared brain and memory across its accounts, and one prompt box can send to the accounts you choose.</p><p>Sign in with Google to use your own Gmail account in Agentic.</p><p>Contact: <a href="mailto:onespiritgate@gmail.com">onespiritgate@gmail.com</a></p>');
+    if (url.pathname === '/privacy') return page('Privacy Policy', '<p>Agentic uses Google Sign-In only to identify your account (name, email address and profile picture). We do not read your Gmail, Drive or other Google data.</p><p>Your agent brain, memory, prompts and account logins stay on your own device. The Agentic backend only verifies your Google identity and issues a session token for the app; it does not store your Google password, and it does not sell or share your personal information.</p><p>To delete your data, delete the app data on your device or contact <a href="mailto:onespiritgate@gmail.com">onespiritgate@gmail.com</a>.</p>');
+    if (url.pathname === '/terms') return page('Terms of Service', '<p>By using Agentic you agree to use it lawfully and only with accounts that belong to you. You are responsible for your own accounts with third-party AI services and for following their terms.</p><p>Agentic is provided as-is, without warranty. Contact: <a href="mailto:onespiritgate@gmail.com">onespiritgate@gmail.com</a></p>');
     if (url.pathname === '/health') return json({ok:true, service:'agentic-auth', oauthConfigured: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)});
     if (url.pathname === '/oauth/google/start') {
       if (!env.GOOGLE_CLIENT_ID) return json({error:'GOOGLE_CLIENT_ID secret not set on backend'}, 503);
