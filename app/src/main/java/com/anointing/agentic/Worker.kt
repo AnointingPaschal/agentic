@@ -2,39 +2,41 @@ package com.anointing.agentic
 
 /**
  * The Agent Worker: one coordinator that runs a prompt job across the chosen
- * agents, like a worker queue — one agent at a time, with a visible state
- * for each, retry for failures, and cancel. It never starts on its own:
- * the user taps the shared prompt button. In fill-only mode it stops at a
- * filled chat and the user taps send there; in fill + send mode it also
- * clicks each site's own send button.
+ * accounts (several accounts of one agent, or across agents), one at a time,
+ * opening each account in the pane below the account grid as it works.
+ * Every account of an agent shares that agent's brain and memory; the first
+ * job to an account carries the brain packet so it stays consistent.
+ * It never starts on its own: the user taps the shared prompt button.
+ * Fill-only stops at a filled chat; fill + send also clicks send.
  */
 enum class WorkerState { QUEUED, FILLING, FILLED, SENDING, SENT, FAILED, CANCELLED }
 
 class WorkerJob(
     val prompt: String,
-    val targets: List<Service>,
+    val targets: List<Account>,
     val send: Boolean,
 ) {
-    val states = LinkedHashMap<Service, WorkerState>().apply {
-        targets.forEach { put(it, WorkerState.QUEUED) }
+    val states = LinkedHashMap<String, WorkerState>().apply {
+        targets.forEach { put(it.id, WorkerState.QUEUED) }
     }
     val log = mutableListOf<String>()
     var running = true
     var cancelled = false
 
+    fun stateOf(account: Account) = states[account.id] ?: WorkerState.QUEUED
     fun doneCount() = states.values.count {
         it == WorkerState.FILLED || it == WorkerState.SENT ||
             it == WorkerState.FAILED || it == WorkerState.CANCELLED
     }
-    fun failed() = states.filterValues { it == WorkerState.FAILED }.keys.toList()
+    fun failed() = targets.filter { states[it.id] == WorkerState.FAILED }
     fun summary(): String {
         val filled = states.values.count { it == WorkerState.FILLED }
         val sent = states.values.count { it == WorkerState.SENT }
         val failed = states.values.count { it == WorkerState.FAILED }
         return when {
-            running -> "Worker running · ${doneCount()}/${targets.size}"
+            running -> "Worker running · ${doneCount()}/${targets.size} accounts"
             cancelled -> "Worker cancelled · ${doneCount()}/${targets.size} done"
-            sent > 0 && failed == 0 -> "Worker sent to $sent agent${if (sent == 1) "" else "s"}"
+            sent > 0 && failed == 0 -> "Worker sent to $sent account${if (sent == 1) "" else "s"}"
             filled > 0 && failed == 0 -> "Worker filled $filled chat${if (filled == 1) "" else "s"} · tap send in each"
             else -> "Worker finished · $sent sent, $filled filled, $failed failed"
         }
@@ -45,11 +47,11 @@ class AgentWorker(private val host: MainActivity) {
     var job: WorkerJob? = null
         private set
 
-    fun start(prompt: String, targets: List<Service>, send: Boolean) {
+    fun start(prompt: String, targets: List<Account>, send: Boolean) {
         cancel(silent = true)
         val newJob = WorkerJob(prompt, targets, send)
         job = newJob
-        newJob.log.add("Job started · ${targets.size} agent(s) · ${if (send) "fill + send" else "fill only"}")
+        newJob.log.add("Job started · ${targets.size} account(s) · ${if (send) "fill + send" else "fill only"}")
         host.onWorkerChanged()
         runNext(newJob, 0)
     }
@@ -66,11 +68,11 @@ class AgentWorker(private val host: MainActivity) {
         if (!current.running) return
         current.cancelled = true
         current.running = false
-        current.states.keys.forEach { service ->
-            val state = current.states[service]
+        current.targets.forEach { account ->
+            val state = current.states[account.id]
             if (state == WorkerState.QUEUED || state == WorkerState.FILLING || state == WorkerState.SENDING) {
-                current.states[service] = WorkerState.CANCELLED
-                host.tileFor(service)?.cancelPending()
+                current.states[account.id] = WorkerState.CANCELLED
+                host.tileForAccount(account).cancelPending()
             }
         }
         current.log.add("Job cancelled by you")
@@ -86,46 +88,44 @@ class AgentWorker(private val host: MainActivity) {
             host.onWorkerFinished(job)
             return
         }
-        val service = job.targets[index]
-        val tile = host.tileFor(service)
-        if (tile == null || tile.account == null) {
-            job.states[service] = WorkerState.FAILED
-            job.log.add("${service.label}: no account")
-            host.onWorkerChanged()
-            runNext(job, index + 1)
-            return
-        }
-        job.states[service] = WorkerState.FILLING
-        job.log.add("${service.label}: filling ${tile.account?.name}…")
+        val account = job.targets[index]
+        // Open this account in the pane below the account grid, then work it.
+        host.openAccount(account, fromWorker = true)
+        val tile = host.tileForAccount(account)
+        job.states[account.id] = WorkerState.FILLING
+        val withBrain = host.workerPromptFor(account, job.prompt)
+        job.log.add(
+            "${account.service.label} · ${account.name}: filling" +
+                if (withBrain != job.prompt) " with brain packet…" else "…"
+        )
         host.onWorkerChanged()
-        tile.fill(job.prompt) { filled ->
+        tile.fill(withBrain) { filled ->
             if (job.cancelled) return@fill
             if (!filled) {
-                job.states[service] = WorkerState.FAILED
-                job.log.add("${service.label}: could not fill (sign in first, then retry)")
+                job.states[account.id] = WorkerState.FAILED
+                job.log.add("${account.name}: could not fill (sign in first, then retry)")
                 host.onWorkerChanged()
                 runNext(job, index + 1)
                 return@fill
             }
-            host.onWorkerFilled(service, job.prompt)
+            host.onWorkerFilled(account, job.prompt)
             if (!job.send) {
-                job.states[service] = WorkerState.FILLED
-                job.log.add("${service.label}: filled · waiting for your tap on send")
+                job.states[account.id] = WorkerState.FILLED
+                job.log.add("${account.name}: filled · waiting for your tap on send")
                 host.onWorkerChanged()
                 runNext(job, index + 1)
                 return@fill
             }
-            job.states[service] = WorkerState.SENDING
+            job.states[account.id] = WorkerState.SENDING
             host.onWorkerChanged()
-            // Brief pause so the site enables its send button after the fill.
             tile.postDelayed({
                 if (job.cancelled) return@postDelayed
                 tile.send { sent ->
                     if (job.cancelled) return@send
-                    job.states[service] = if (sent) WorkerState.SENT else WorkerState.FILLED
+                    job.states[account.id] = if (sent) WorkerState.SENT else WorkerState.FILLED
                     job.log.add(
-                        if (sent) "${service.label}: sent"
-                        else "${service.label}: filled, send button not found · tap send yourself"
+                        if (sent) "${account.name}: sent"
+                        else "${account.name}: filled, send button not found · tap send yourself"
                     )
                     host.onWorkerChanged()
                     runNext(job, index + 1)

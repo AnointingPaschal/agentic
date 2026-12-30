@@ -52,6 +52,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     private val statusDot: View
     private val recipientPill: TextView
     private val focusButton: ImageView
+    private lateinit var secondRow: LinearLayout
     private val accountChip: TextView
     private val progress: ProgressBar
     private var status = "Loading…"
@@ -73,7 +74,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         val names = host.column().apply {
             setPadding(host.dp(9), 0, host.dp(4), 0)
             contentDescription = "Focus ${service.label}"
-            setOnClickListener { host.focusAgent(service) }
+            setOnClickListener { host.selectAgentSheet() }
         }
         nameLabel = host.label(service.label, 15f, bold = true).apply {
             maxLines = 1
@@ -93,8 +94,8 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         names.addView(nameLabel)
         names.addView(statusRow)
         topRow.addView(names, lp(0, WRAP, 1f))
-        focusButton = host.iconButton(R.drawable.ic_expand, "Focus ${service.label}", 32) {
-            host.focusAgent(service)
+        focusButton = host.iconButton(R.drawable.ic_expand, "Select agent", 32) {
+            host.selectAgentSheet()
         }
         topRow.addView(focusButton)
         topRow.addView(host.iconButton(R.drawable.ic_more, "${service.label} options", 32) {
@@ -102,7 +103,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         })
         header.addView(topRow, lp(MATCH, WRAP))
 
-        val secondRow = host.row().apply { setPadding(0, host.dp(8), 0, 0) }
+        secondRow = host.row().apply { setPadding(0, host.dp(8), 0, 0) }
         accountChip = host.label("", 12f, Palette.accent, true).apply {
             gravity = Gravity.CENTER
             maxLines = 1
@@ -152,7 +153,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         }
         statusDot.background = host.shape(dotColor, 4)
         background = host.shape(Palette.surface, 20, if (focusedPane) Palette.accent else Palette.line)
-        val on = host.isRecipient(service)
+        val on = account?.let { host.isRecipientAccount(it) } ?: false
         recipientPill.text = if (on) "✓ Send" else "Send"
         recipientPill.setTextColor(if (on) Palette.surface else Palette.muted)
         recipientPill.background = ripple(
@@ -167,15 +168,17 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         refreshHeader()
     }
 
-    /** Focused = full-screen pane; otherwise it sits in the vertical grid. */
+    /** Main pane below the account grid: compact header, chat fills the rest. */
     fun setFocused(focused: Boolean) {
         focusedPane = focused
-        focusButton.setImageResource(if (focused) R.drawable.ic_close else R.drawable.ic_expand)
-        focusButton.contentDescription = if (focused) "Back to grid" else "Focus ${service.label}"
+        focusButton.visibility = GONE
+        secondRow.visibility = GONE
         body.visibility = VISIBLE
         ensureWeb()
         refreshHeader()
     }
+
+    fun statusText(): String = if (account == null) "No account" else status
 
     /** Point this agent at an account (or none), keeping the card alive. */
     fun setAccount(next: Account?) {

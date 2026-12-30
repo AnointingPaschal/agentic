@@ -53,6 +53,7 @@ class Store(context: Context) {
     private val activeIds = mutableMapOf<Service, String>()
     /** Agents chosen to receive the shared prompt. */
     private val recipients = mutableSetOf<Service>()
+    private val recipientAccountIds = mutableSetOf<String>()
     private val brains = mutableMapOf<Service, Brain>()
     private val memories = mutableMapOf<Service, MutableList<MemoryEntry>>()
 
@@ -80,6 +81,13 @@ class Store(context: Context) {
                 if (first == null) activeIds.remove(service) else activeIds[service] = first.id
             }
             if (mine.isEmpty()) recipients.remove(service)
+        }
+        if (prefs.contains("recipientAccounts")) {
+            recipientAccountIds.addAll(prefs.getStringSet("recipientAccounts", emptySet()) ?: emptySet())
+            recipientAccountIds.retainAll(accounts.map { it.id }.toSet())
+        } else {
+            // Migrate agent-level recipients to their active accounts.
+            recipients.forEach { service -> activeAccount(service)?.let { recipientAccountIds.add(it.id) } }
         }
         save()
     }
@@ -129,6 +137,23 @@ class Store(context: Context) {
 
     fun isRecipient(service: Service) = service in recipients
 
+    fun isRecipientAccount(account: Account) = account.id in recipientAccountIds
+
+    fun recipientAccounts(): List<Account> = accounts.filter { it.id in recipientAccountIds }
+
+    fun setRecipientAccount(account: Account, on: Boolean) {
+        if (on) {
+            recipientAccountIds.add(account.id)
+            recipients.add(account.service)
+        } else {
+            recipientAccountIds.remove(account.id)
+            if (accountsOf(account.service).none { it.id in recipientAccountIds }) {
+                recipients.remove(account.service)
+            }
+        }
+        save()
+    }
+
     /** The focused agent (full-screen pane), or null for the grid. */
     /** Worker mode: false = fill only (user taps send in each chat),
      *  true = fill + send after the user taps the shared prompt button. */
@@ -160,6 +185,7 @@ class Store(context: Context) {
         accounts.add(account)
         if (makeActive || activeIds[service] == null) activeIds[service] = account.id
         recipients.add(service)
+        recipientAccountIds.add(account.id)
         save()
         return account
     }
@@ -173,6 +199,7 @@ class Store(context: Context) {
     /** Removes the account record only; the caller wipes its profile. */
     fun remove(account: Account) {
         accounts.removeAll { it.id == account.id }
+        recipientAccountIds.remove(account.id)
         if (activeIds[account.service] == account.id) {
             val next = accountsOf(account.service).firstOrNull()
             if (next == null) {
@@ -333,6 +360,30 @@ class Store(context: Context) {
         return out.toString()
     }
 
+    /**
+     * Brain packet: the first Worker job to an account (or after the brain
+     * changes) carries instructions + memory summary + the prompt, so every
+     * account of the agent stays consistent. Later jobs send the prompt only.
+     */
+    private fun brainPacketHash(service: Service): Int {
+        val brain = brain(service)
+        val latest = memory(service).firstOrNull()
+        return listOf(brain.name, brain.role, brain.instructions, latest?.id ?: "", memory(service).size.toString())
+            .joinToString("|").hashCode()
+    }
+
+    fun needsBrainPacket(account: Account): Boolean =
+        hasBrainOrMemory(account.service) &&
+            prefs.getInt("brainPacket_" + account.id, 0) != brainPacketHash(account.service)
+
+    fun markBrainPacket(account: Account) {
+        prefs.edit().putInt("brainPacket_" + account.id, brainPacketHash(account.service)).apply()
+    }
+
+    fun brainPacketText(account: Account, prompt: String): String =
+        if (needsBrainPacket(account)) continueText(account.service) + "\n\nNew task:\n" + prompt
+        else prompt
+
     /** Profiles of deleted accounts that still need wiping. */
     var pendingWipe: Set<String>
         get() = prefs.getStringSet("wipe", emptySet())!!.toSet()
@@ -342,7 +393,7 @@ class Store(context: Context) {
         val a = JSONArray()
         accounts.forEach {
             // inGrid mirrors active+recipient so an older build still shows sensibly.
-            val inGrid = it.id == activeIds[it.service] && it.service in recipients
+            val inGrid = it.id in recipientAccountIds
             a.put(JSONObject().put("id", it.id).put("name", it.name).put("service", it.service.name).put("inGrid", inGrid))
         }
         val p = JSONArray()
@@ -382,6 +433,7 @@ class Store(context: Context) {
             .putString("accounts", a.toString())
             .putString("prompts", p.toString())
             .putString("agents", agents.toString())
+            .putStringSet("recipientAccounts", recipientAccountIds.toSet())
             .putString("brains", brainJson.toString())
             .putString("memories", memoryJson.toString())
             .apply()

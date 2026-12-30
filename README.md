@@ -15,13 +15,12 @@ use WebView profiles).
 
 ## Agents and accounts
 
-- The five agents are vertical panes in a grid (1 large column, or 2 side
-  by side): site icon, agent name, active account and status (loading,
-  ready, or couldn't load) above each live chat.
-- Expand an agent to focus it as one full vertical pane; the others stay
-  alive in the grid.
-- Each agent holds many accounts. Add and switch accounts from the
-  bottom-sheet modal in the pane header. Each account has its own WebView profile, so
+- Select the **active agent** at the top right (Muse, ChatGPT, Claude,
+  Gemini or Flow).
+- Below it, all of that agent's accounts show in a horizontal grid.
+  Touch an account and it opens in the pane below the account grid.
+- Each agent holds many accounts, all sharing one brain and one memory.
+  Add accounts from the account grid; switch from the cards or the modal. Each account has its own WebView profile, so
   logins stay separate, and an existing account's id never changes, so
   updates and migration do not lose logins.
 - Each agent shows its site's own icon once the site loads, cached on the
@@ -29,11 +28,15 @@ use WebView profiles).
 
 ## Shared prompt and Agent Worker
 
-- Choose who receives it with the **Send** toggle on each pane, or
-  **Choose** above the prompt box.
+- Choose who receives it with the **Send** toggle on each account card, or
+  **Choose** above the prompt box. Targets are accounts, so several
+  accounts of one agent can run the same prompt.
 - Tap the prompt button and the **Agent Worker** runs the job across the
-  chosen agents one at a time, with a live status strip, a Worker panel
-  (per-agent state and log), retry for failures, and cancel.
+  chosen accounts one at a time, opening each below the account grid as it
+  works, with a live status strip, a Worker panel (per-account state and
+  log), retry for failures, and cancel. The first job to an account
+  carries the agent's brain packet (instructions + memory summary) so all
+  its accounts stay consistent.
 - **Fill only** (default): the Worker fills each chat and stops; you tap
   send in each chat. **Fill + send**: after your tap, the Worker also
   clicks each site's own send button. The Worker never starts on its own.
