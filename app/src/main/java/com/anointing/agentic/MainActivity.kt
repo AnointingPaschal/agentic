@@ -195,7 +195,8 @@ class MainActivity : Activity() {
         val titles = column().apply { setPadding(dp(10), 0, dp(8), 0) }
         titles.addView(label("Agentic", 20f, bold = true))
         titles.addView(label(
-            "${agentDisplayName(agent)} · one brain, ${accounts.size} account${if (accounts.size == 1) "" else "s"}",
+            "${agentDisplayName(agent)} · one brain, ${accounts.size} account${if (accounts.size == 1) "" else "s"} · " +
+                if (store.proxyMode == "proxy") "Proxy US" else "Direct",
             12f, Palette.muted
         ).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         top.addView(titles, lp(0, WRAP, 1f))
@@ -210,11 +211,29 @@ class MainActivity : Activity() {
         selector.addView(label(agent.label + "  ▾", 14f, Palette.text, true).apply {
             setPadding(dp(8), 0, 0, 0)
         })
-        top.addView(selector)
+        val rightColumn = column().apply { gravity = Gravity.END }
+        rightColumn.addView(selector)
+        val modeSwitch = row().apply {
+            background = shape(Palette.raised, 14, Palette.line)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = lp(WRAP, WRAP).apply { topMargin = dp(6) }
+        }
+        listOf("direct" to "Direct", "proxy" to "Proxy").forEach { (mode, text) ->
+            val on = store.proxyMode == mode
+            modeSwitch.addView(label(text, 11f, if (on) Palette.surface else Palette.muted, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(11), dp(4), dp(11), dp(4))
+                background = ripple(if (on) gradient(11) else shape(Palette.raised, 11))
+                contentDescription = if (mode == "proxy") "Use Oracle proxy" else "Use direct connection"
+                setOnClickListener { setProxyMode(mode) }
+            })
+        }
+        rightColumn.addView(modeSwitch)
+        top.addView(rightColumn)
         page.addView(top, lp(MATCH, WRAP))
 
         // Horizontal grid of this agent's accounts. Tap one to open it below.
-        val strip = row().apply { setPadding(dp(12), dp(4), dp(12), dp(8)) }
+        val strip = row().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
         accounts.forEach { account -> strip.addView(accountCard(account, account.id == active?.id)) }
         val addCard = column().apply {
             gravity = Gravity.CENTER
@@ -223,9 +242,9 @@ class MainActivity : Activity() {
             contentDescription = "Add ${agent.label} account"
             setOnClickListener { addAccount(agent) }
         }
-        addCard.addView(label("+", 24f, Palette.accent, true).apply { gravity = Gravity.CENTER })
-        addCard.addView(label("Add account", 12f, Palette.accent, true).apply { gravity = Gravity.CENTER })
-        strip.addView(addCard, lp(dp(118), dp(104)).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) })
+        addCard.addView(label("+", 18f, Palette.accent, true).apply { gravity = Gravity.CENTER })
+        addCard.addView(label("Add account", 11f, Palette.accent, true).apply { gravity = Gravity.CENTER })
+        strip.addView(addCard, lp(dp(96), dp(70)).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) })
         page.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(strip)
@@ -296,13 +315,13 @@ class MainActivity : Activity() {
                 if (isActive) Palette.tint else Palette.surface, 18,
                 if (isActive) Palette.accent else Palette.line
             ))
-            setPadding(dp(10), dp(9), dp(10), dp(8))
+            setPadding(dp(9), dp(7), dp(9), dp(6))
             lift(if (isActive) 3 else 1)
             contentDescription = "Open ${account.name}"
             setOnClickListener { openAccount(account) }
         }
         val head = row()
-        head.addView(agentIconView(account.service, 30))
+        head.addView(agentIconView(account.service, 24))
         val sendOn = store.isRecipientAccount(account)
         head.addView(label(if (sendOn) "✓" else "Send", 11f,
             if (sendOn) Palette.surface else Palette.muted, true).apply {
@@ -319,10 +338,10 @@ class MainActivity : Activity() {
             }
         })
         card.addView(head, lp(MATCH, WRAP))
-        card.addView(label(account.name, 14f, bold = true).apply {
+        card.addView(label(account.name, 13f, bold = true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(7), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         })
         card.addView(label(
             when {
@@ -331,9 +350,9 @@ class MainActivity : Activity() {
                 tile != null -> "● " + tile.statusText()
                 else -> "Tap to open"
             },
-            11f, if (isActive) Palette.accent else Palette.muted
+            10f, if (isActive) Palette.accent else Palette.muted
         ).apply { maxLines = 1 })
-        card.layoutParams = lp(dp(132), dp(104)).apply {
+        card.layoutParams = lp(dp(112), dp(70)).apply {
             setMargins(dp(4), dp(2), dp(4), dp(2))
         }
         return card
@@ -550,29 +569,6 @@ class MainActivity : Activity() {
             setOnClickListener { chooseRecipients() }
         })
         wrap.addView(summary, lp(MATCH, WRAP))
-
-        // Routing strip: Direct (your connection) or Proxy (Oracle US exit).
-        val routing = row().apply {
-            background = shape(Palette.raised, 16, Palette.line)
-            setPadding(dp(12), dp(7), dp(8), dp(7))
-        }
-        proxyLabel = label(routingText(), 12f, Palette.text, true).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        routing.addView(proxyLabel, lp(0, WRAP, 1f))
-        listOf("direct" to "Direct", "proxy" to "Proxy").forEach { (mode, text) ->
-            val on = store.proxyMode == mode
-            routing.addView(label(text, 12f, if (on) Palette.surface else Palette.muted, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                background = ripple(if (on) gradient(13) else shape(Palette.surface, 13, Palette.line))
-                contentDescription = if (mode == "proxy") "Use Oracle proxy" else "Use direct connection"
-                layoutParams = lp(WRAP, WRAP).apply { marginStart = dp(6) }
-                setOnClickListener { setProxyMode(mode) }
-            })
-        }
-        wrap.addView(routing, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
 
         // Worker strip: live job status, tap for the Worker panel.
         val workerStrip = row().apply {
