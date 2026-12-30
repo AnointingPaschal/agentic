@@ -597,7 +597,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     }
 
     fun loadUrl(url: String) {
-        ensureWebView()
+        ensureWeb()
         web?.loadUrl(url)
     }
 
