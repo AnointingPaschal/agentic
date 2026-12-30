@@ -111,6 +111,11 @@ class Store(context: Context) {
 
     fun isRecipient(service: Service) = service in recipients
 
+    /** The agent whose bar is open in the accordion, remembered between visits. */
+    var openService: Service?
+        get() = runCatching { Service.valueOf(prefs.getString("openService", "") ?: "") }.getOrNull()
+        set(value) { prefs.edit().putString("openService", value?.name ?: "").apply() }
+
     fun setActive(account: Account) {
         activeIds[account.service] = account.id
         save()

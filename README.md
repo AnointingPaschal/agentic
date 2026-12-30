@@ -12,7 +12,8 @@ Needs Android 8+ and an up-to-date Android System WebView.
 ## Notes
 - Each agent holds many accounts. Each account has its own WebView profile, so logins stay separate, and switching accounts never changes an account id.
 - Each agent shows its site's own icon once the site loads, cached on the phone, with a letter until then.
-- The prompt box fills chats. You tap send.
+- Agents are bars stacked vertically. Tap a bar to open that agent downward; the others stay as bars, and switching account keeps it open.
+- The prompt box fills only the agents you choose (the Send toggle on each bar, or Choose above the box). You tap send in each chat.
 - Gemini and Flow may refuse sign-in inside the app. The arrow button opens them in your browser.
 - Scripted filling and multiple accounts may break a site's terms. Check them and use your own accounts.
 - Builds are signed with a key kept in the Actions cache. If GitHub drops the cache (after about a week without builds), uninstall before updating; logins are lost. Add a permanent signing key before relying on it.
