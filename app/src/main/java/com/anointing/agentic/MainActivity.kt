@@ -450,6 +450,15 @@ class MainActivity : Activity() {
         store.activeAccount(service)?.let { tileForAccount(it) }
 
     fun isRecipient(service: Service) = store.isRecipient(service)
+    fun storeHideSiteBox(service: Service) = store.hideSiteBox(service)
+
+    fun toggleHideSiteBox(service: Service, tile: Tile) {
+        val hide = !store.hideSiteBox(service)
+        store.setHideSiteBox(service, hide)
+        tile.applySiteBoxVisibility()
+        toast(if (hide) "${service.label} chat box hidden" else "${service.label} chat box shown")
+        show(0)
+    }
     fun isRecipientAccount(account: Account) = store.isRecipientAccount(account)
 
     fun agentDisplayName(service: Service) = store.brain(service).name.ifBlank { service.label }
@@ -993,14 +1002,18 @@ class MainActivity : Activity() {
 
     /** Hand the prompt to the Worker. It runs only because you tapped send. */
     private fun fillAll(text: String) {
-        if (text.isBlank()) return
+        // Attachment-only send: no text prompt needed.
+        if (text.isBlank() && attachments.isEmpty()) {
+            toast("Type a prompt, or attach an image/file to send")
+            return
+        }
         val targets = recipientAccounts()
         if (targets.isEmpty()) {
             toast("Tick Send on an account in the active grid first")
             chooseRecipients()
             return
         }
-        copy(text)
+        if (text.isNotBlank()) copy(text)
         val picked = readAttachments()
         if (attachments.isNotEmpty() && picked == null) return
         worker.start(text, targets, store.workerSend, picked ?: emptyList())

@@ -124,6 +124,32 @@ class AgentWorker(private val host: MainActivity) {
     private fun fillTarget(
         job: WorkerJob, index: Int, account: Account, tile: Tile, withBrain: String,
     ) {
+        if (job.prompt.isBlank()) {
+            // Attachment-only: nothing to fill, just send if chosen.
+            if (!job.send) {
+                job.states[account.id] = WorkerState.FILLED
+                job.log.add("${account.name}: attachment ready · tap send in the chat")
+                host.onWorkerChanged()
+                runNext(job, index + 1)
+                return
+            }
+            job.states[account.id] = WorkerState.SENDING
+            host.onWorkerChanged()
+            tile.postDelayed({
+                if (job.cancelled) return@postDelayed
+                tile.send { sent ->
+                    if (job.cancelled) return@send
+                    job.states[account.id] = if (sent) WorkerState.SENT else WorkerState.FILLED
+                    job.log.add(
+                        if (sent) "${account.name}: attachment sent"
+                        else "${account.name}: attachment ready, send button not found · tap send yourself"
+                    )
+                    host.onWorkerChanged()
+                    runNext(job, index + 1)
+                }
+            }, 1200)
+            return
+        }
         tile.fill(withBrain) { filled ->
             if (job.cancelled) return@fill
             if (!filled) {

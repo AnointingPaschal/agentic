@@ -103,6 +103,12 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             account?.let { host.toggleFullscreen(it) }
         }
         topRow.addView(focusButton)
+        topRow.addView(host.iconButton(
+            if (host.storeHideSiteBox(service)) R.drawable.ic_eye_off else R.drawable.ic_eye,
+            "Hide or show ${service.label} chat box", 32
+        ) {
+            host.toggleHideSiteBox(service, this)
+        })
         topRow.addView(host.iconButton(R.drawable.ic_close, "Close ${service.label} pane", 32) {
             account?.let { host.closeAccount(it) }
         })
@@ -322,6 +328,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
 
             override fun onPageFinished(v: WebView, url: String?) {
                 setStatus("Ready")
+                applySiteBoxVisibility()
                 progress.visibility = GONE
                 val pending = pendingFill
                 if (pending != null) {
@@ -373,12 +380,26 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
      */
     fun fill(text: String, done: (Boolean) -> Unit) {
         if (account == null) return done(false)
+        if (host.storeHideSiteBox(service)) {
+            // Temporarily show the site box so fill can reach it, then re-hide.
+            web?.evaluateJavascript(
+                "document.querySelectorAll('[data-agentic-hidden]').forEach(function(e){" +
+                    "e.removeAttribute('data-agentic-hidden');e.style.removeProperty('display');}); true",
+                null
+            )
+        }
+        val wrapped: (Boolean) -> Unit = { ok ->
+            if (host.storeHideSiteBox(service)) {
+                postDelayed({ applySiteBoxVisibility() }, 400)
+            }
+            done(ok)
+        }
         ensureWeb()
         val view = web ?: return done(false)
         val hostName = view.url?.let { Uri.parse(it).host }
         if (!service.owns(hostName) || status == "Loading…") {
             pendingFill?.second?.invoke(false)
-            pendingFill = text to done
+            pendingFill = text to wrapped
             if (view.url == null) view.loadUrl(service.url)
             // Do not wait forever on a page that never finishes.
             view.postDelayed({
@@ -390,7 +411,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             }, 12000)
             return
         }
-        fillNow(text, done)
+        fillNow(text, wrapped)
     }
 
     private fun fillNow(text: String, done: (Boolean) -> Unit, attempt: Int = 0) {
@@ -519,6 +540,60 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
                 else -> done(false)
             }
         }
+    }
+
+    /**
+     * Hide or show the site's own chat textbox container. A MutationObserver
+     * keeps it hidden as the site re-renders; our prompt box replaces it.
+     * Worker fill temporarily unhides, then this reapplies.
+     */
+    fun applySiteBoxVisibility() {
+        val view = web ?: return
+        if (!service.owns(view.url?.let { Uri.parse(it).host })) return
+        val hide = host.storeHideSiteBox(service)
+        val script = if (hide) """
+            (function(){
+              function hideBox(){
+                var boxes = Array.from(document.querySelectorAll(
+                  'textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]'))
+                  .filter(function(e){
+                    var hint = ((e.getAttribute('placeholder')||'') + ' ' +
+                      (e.getAttribute('aria-label')||'')).toLowerCase();
+                    return !/password|e-?mail|phone|username/.test(hint);
+                  });
+                var el = boxes[boxes.length - 1];
+                if (!el) return;
+                var node = el;
+                for (var i = 0; i < 6 && node.parentElement; i++) {
+                  var parent = node.parentElement;
+                  var r = parent.getBoundingClientRect();
+                  if (r.width > window.innerWidth * 0.7 && r.height < 260) node = parent;
+                  else break;
+                }
+                node.setAttribute('data-agentic-hidden', '1');
+                node.style.setProperty('display', 'none', 'important');
+              }
+              hideBox();
+              if (!window.__agenticHideObserver) {
+                window.__agenticHideObserver = new MutationObserver(function(){ hideBox(); });
+                window.__agenticHideObserver.observe(document.body, {childList: true, subtree: true});
+              }
+              return true;
+            })()
+        """ else """
+            (function(){
+              if (window.__agenticHideObserver) {
+                window.__agenticHideObserver.disconnect();
+                window.__agenticHideObserver = null;
+              }
+              document.querySelectorAll('[data-agentic-hidden]').forEach(function(e){
+                e.removeAttribute('data-agentic-hidden');
+                e.style.removeProperty('display');
+              });
+              return true;
+            })()
+        """
+        view.evaluateJavascript(script, null)
     }
 
     fun cancelPending() {

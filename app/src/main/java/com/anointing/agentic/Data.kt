@@ -158,6 +158,14 @@ class Store(context: Context) {
     /** Worker mode: false = fill only (user taps send in each chat),
      *  true = fill + send after the user taps the shared prompt button. */
     /** "direct" (your connection) or "proxy" (Oracle US exit). */
+    /** Hide the site's own chat textbox (our prompt box replaces it). */
+    fun hideSiteBox(service: Service): Boolean =
+        prefs.getBoolean("hideSiteBox_" + service.name, false)
+
+    fun setHideSiteBox(service: Service, hide: Boolean) {
+        prefs.edit().putBoolean("hideSiteBox_" + service.name, hide).apply()
+    }
+
     var proxyMode: String
         get() = prefs.getString("proxyMode", "direct") ?: "direct"
         set(value) { prefs.edit().putString("proxyMode", value).apply() }
