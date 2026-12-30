@@ -18,7 +18,7 @@ class WorkerJob(
     val prompt: String,
     val targets: List<Account>,
     val send: Boolean,
-    val attachment: WorkerAttachment? = null,
+    val attachments: List<WorkerAttachment> = emptyList(),
 ) {
     val states = LinkedHashMap<String, WorkerState>().apply {
         targets.forEach { put(it.id, WorkerState.QUEUED) }
@@ -51,9 +51,9 @@ class AgentWorker(private val host: MainActivity) {
     var job: WorkerJob? = null
         private set
 
-    fun start(prompt: String, targets: List<Account>, send: Boolean, attachment: WorkerAttachment? = null) {
+    fun start(prompt: String, targets: List<Account>, send: Boolean, attachments: List<WorkerAttachment> = emptyList()) {
         cancel(silent = true)
-        val newJob = WorkerJob(prompt, targets, send, attachment)
+        val newJob = WorkerJob(prompt, targets, send, attachments)
         job = newJob
         newJob.log.add("Job started · ${targets.size} account(s) · ${if (send) "fill + send" else "fill only"}")
         host.onWorkerChanged()
@@ -64,7 +64,7 @@ class AgentWorker(private val host: MainActivity) {
         val current = job ?: return
         val failed = current.failed()
         if (failed.isEmpty() || current.running) return
-        start(current.prompt, failed, current.send, current.attachment)
+        start(current.prompt, failed, current.send, current.attachments)
     }
 
     fun cancel(silent: Boolean = false) {
@@ -103,15 +103,15 @@ class AgentWorker(private val host: MainActivity) {
                 if (withBrain != job.prompt) " with brain packet…" else "…"
         )
         host.onWorkerChanged()
-        val attachment = job.attachment
-        if (attachment != null) {
-            job.log.add("${account.name}: attaching ${attachment.name}…")
+        val attachments = job.attachments
+        if (attachments.isNotEmpty()) {
+            job.log.add("${account.name}: attaching ${attachments.size} file(s)…")
             host.onWorkerChanged()
-            tile.attachFile(attachment.name, attachment.mime, attachment.base64) { attached ->
-                if (job.cancelled) return@attachFile
+            tile.attachFiles(attachments) { attached ->
+                if (job.cancelled) return@attachFiles
                 job.log.add(
-                    if (attached) "${account.name}: attached ${attachment.name}"
-                    else "${account.name}: could not attach ${attachment.name} — attach it manually"
+                    if (attached) "${account.name}: attached ${attachments.size} file(s)"
+                    else "${account.name}: could not attach files — attach them manually"
                 )
                 host.onWorkerChanged()
                 fillTarget(job, index, account, tile, withBrain)

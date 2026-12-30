@@ -9,7 +9,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.OpenableColumns
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Base64
 import android.view.inputmethod.InputMethodManager
 import android.content.res.ColorStateList
@@ -61,9 +66,9 @@ class MainActivity : Activity() {
     private val proxyTunnel = OracleProxyTunnel()
     private var proxyLocalPort: Int = -1
     private var proxyLabel: android.widget.TextView? = null
-    private var attachmentUri: Uri? = null
-    private var attachmentName: String = ""
-    private var attachmentMime: String = "application/octet-stream"
+    private data class PickedAttachment(val uri: Uri, val name: String, val mime: String)
+    private val attachments = mutableListOf<PickedAttachment>()
+    private var speechRecognizer: SpeechRecognizer? = null
 
     private val tabs = listOf(
         "Agents" to R.drawable.ic_grid,
@@ -623,25 +628,42 @@ class MainActivity : Activity() {
         })
         wrap.addView(workerStrip, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
 
-        if (attachmentUri != null) {
-            val chip = row().apply {
-                background = shape(Palette.tint, 14, Palette.accent)
-                setPadding(dp(12), dp(7), dp(8), dp(7))
-            }
-            chip.addView(label("📎 $attachmentName", 12f, Palette.text, true).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }, lp(0, WRAP, 1f))
-            chip.addView(label("✕", 13f, Palette.accent, true).apply {
-                setPadding(dp(10), dp(2), dp(10), dp(2))
-                contentDescription = "Remove attachment"
-                setOnClickListener {
-                    attachmentUri = null
-                    attachmentName = ""
-                    show(0)
+        if (attachments.isNotEmpty()) {
+            val chips = row().apply { setPadding(dp(2), 0, dp(2), 0) }
+            attachments.forEach { picked ->
+                val chip = row().apply {
+                    background = shape(Palette.tint, 14, Palette.accent)
+                    setPadding(dp(6), dp(5), dp(6), dp(5))
+                    layoutParams = lp(WRAP, WRAP).apply { marginEnd = dp(8) }
                 }
-            })
-            wrap.addView(chip, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+                if (picked.mime.startsWith("image/")) {
+                    chip.addView(ImageView(this).apply {
+                        setImageURI(picked.uri)
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        background = shape(Palette.surface, 8, Palette.line)
+                        clipToOutline = true
+                    }, lp(dp(40), dp(40)))
+                }
+                chip.addView(label(picked.name, 11f, Palette.text, true).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(dp(8), 0, dp(2), 0)
+                    layoutParams = lp(dp(90), WRAP)
+                })
+                chip.addView(label("✕", 13f, Palette.accent, true).apply {
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    contentDescription = "Remove ${picked.name}"
+                    setOnClickListener {
+                        attachments.remove(picked)
+                        show(0)
+                    }
+                })
+                chips.addView(chip)
+            }
+            wrap.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            }, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
         }
 
         val bar = row().apply {
@@ -897,8 +919,7 @@ class MainActivity : Activity() {
         if (job.failed().isEmpty()) {
             draft = ""
             promptBox?.setText("")
-            attachmentUri = null
-            attachmentName = ""
+            attachments.clear()
         }
         toast(job.summary() + if (job.failed().isNotEmpty()) ". Prompt copied for the rest." else "")
     }
@@ -980,21 +1001,21 @@ class MainActivity : Activity() {
             return
         }
         copy(text)
-        val attachment = readAttachment()
-        if (attachmentUri != null && attachment == null) return
-        worker.start(text, targets, store.workerSend, attachment)
+        val picked = readAttachments()
+        if (attachments.isNotEmpty() && picked == null) return
+        worker.start(text, targets, store.workerSend, picked ?: emptyList())
         toast("Worker started · ${targets.size} account(s) · ${if (store.workerSend) "fill + send" else "fill only"}")
     }
 
     /** File picker: image or any file, attached to each target chat by the Worker. */
     private fun attachSheet() {
         showSheet { dialog ->
-            sheetHeader(null, "Attach to prompt", "The Worker attaches it to each chosen account's chat.")
-            sheetRow(null, "Image", "Photo or picture from your gallery", "›", false) {
+            sheetHeader(null, "Attach to prompt", "Select several at once. The Worker attaches them all to each chosen account's chat.")
+            sheetRow(null, "Images", "Select several photos or pictures", "›", false) {
                 dialog.dismiss()
                 pickAttachment("image/*")
             }
-            sheetRow(null, "File", "Document or any other file", "›", false) {
+            sheetRow(null, "Files", "Select several documents or files", "›", false) {
                 dialog.dismiss()
                 pickAttachment("*/*")
             }
@@ -1007,6 +1028,7 @@ class MainActivity : Activity() {
                 Intent(Intent.ACTION_GET_CONTENT).apply {
                     this.type = type
                     addCategory(Intent.CATEGORY_OPENABLE)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }, 3
             )
         } catch (_: ActivityNotFoundException) {
@@ -1014,39 +1036,166 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun readAttachment(): WorkerAttachment? {
-        val uri = attachmentUri ?: return null
-        return try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes == null) {
-                toast("Could not read $attachmentName")
+    private fun readAttachments(): List<WorkerAttachment>? {
+        if (attachments.isEmpty()) return emptyList()
+        val result = mutableListOf<WorkerAttachment>()
+        var total = 0L
+        for (picked in attachments) {
+            val bytes = try {
+                contentResolver.openInputStream(picked.uri)?.use { it.readBytes() }
+            } catch (_: Exception) {
                 null
-            } else if (bytes.size > 8 * 1024 * 1024) {
-                toast("$attachmentName is over 8 MB — pick a smaller file")
-                null
-            } else {
-                WorkerAttachment(
-                    attachmentName, attachmentMime,
-                    Base64.encodeToString(bytes, Base64.NO_WRAP)
-                )
             }
-        } catch (_: Exception) {
-            toast("Could not read $attachmentName")
-            null
+            if (bytes == null) {
+                toast("Could not read ${picked.name}")
+                return null
+            }
+            total += bytes.size
+            if (bytes.size > 8 * 1024 * 1024 || total > 16 * 1024 * 1024) {
+                toast("Attachments too large — 8 MB each, 16 MB total")
+                return null
+            }
+            result.add(WorkerAttachment(
+                picked.name, picked.mime,
+                Base64.encodeToString(bytes, Base64.NO_WRAP)
+            ))
+        }
+        return result
+    }
+
+    /**
+     * Own voice prompt: in-app listening sheet with live transcript,
+     * no Google voice dialog. Words land in the prompt box.
+     */
+    private fun voicePrompt() {
+        if (Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 5)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Voice recognition is not available on this phone")
+            return
+        }
+        speechRecognizer?.destroy()
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        speechRecognizer = recognizer
+        var transcript = ""
+        var statusLabel: android.widget.TextView? = null
+        var heardLabel: android.widget.TextView? = null
+        lateinit var dialogRef: Dialog
+        fun finish(useText: Boolean) {
+            runCatching { recognizer.stopListening() }
+            runCatching { recognizer.destroy() }
+            if (speechRecognizer === recognizer) speechRecognizer = null
+            dialogRef.dismiss()
+            if (useText && transcript.isNotBlank()) {
+                val current = promptBox?.text?.toString()?.trim().orEmpty()
+                draft = if (current.isEmpty()) transcript.trim() else "$current ${transcript.trim()}"
+                show(0)
+                promptBox?.let { box ->
+                    box.requestFocus()
+                    box.setSelection(box.text.length)
+                }
+            }
+        }
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                statusLabel?.text = "Listening… speak now"
+            }
+            override fun onBeginningOfSpeech() { statusLabel?.text = "Hearing you…" }
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { statusLabel?.text = "Finishing…" }
+            override fun onError(error: Int) {
+                statusLabel?.text = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that — tap Try again"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard — tap Try again"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission needed"
+                    else -> "Voice stopped (error $error) — tap Try again"
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                transcript = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                heardLabel?.text = transcript
+                if (transcript.isNotBlank()) finish(true)
+                else statusLabel?.text = "Didn't catch that — tap Try again"
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                if (partial.isNotEmpty()) {
+                    transcript = partial
+                    heardLabel?.text = partial
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        showSheet { dialog ->
+            dialogRef = dialog
+            sheetHeader(null, "Voice prompt", "Speak, and the words go into your prompt box.")
+            val mic = ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_mic)
+                imageTintList = ColorStateList.valueOf(Palette.surface)
+                background = gradient(36)
+                setPadding(dp(20), dp(20), dp(20), dp(20))
+                layoutParams = lp(dp(72), dp(72)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(8)
+                }
+            }
+            addView(mic)
+            statusLabel = label("Starting microphone…", 14f, Palette.text, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(14), dp(8), dp(4))
+            }
+            addView(statusLabel)
+            heardLabel = label("", 15f, Palette.muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(4), dp(12), dp(10))
+            }
+            addView(heardLabel)
+            addView(pill("Use this text", true) { finish(true) }.lift(4),
+                lp(MATCH, WRAP).apply { topMargin = dp(6) })
+            addView(pill("Try again", false) {
+                transcript = ""
+                heardLabel?.text = ""
+                statusLabel?.text = "Listening… speak now"
+                startListening(recognizer)
+            }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+            addView(pill("Cancel", false) { finish(false) },
+                lp(MATCH, WRAP).apply { topMargin = dp(8) })
+            dialog.setOnDismissListener {
+                runCatching { recognizer.destroy() }
+                if (speechRecognizer === recognizer) speechRecognizer = null
+            }
+        }
+        startListening(recognizer)
+    }
+
+    private fun startListening(recognizer: SpeechRecognizer) {
+        runCatching {
+            recognizer.startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                }
+            )
         }
     }
 
-    /** Voice prompt: speak, and the words land in the prompt box. */
-    private fun voicePrompt() {
-        try {
-            startActivityForResult(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt")
-                }, 4
-            )
-        } catch (_: ActivityNotFoundException) {
-            toast("No voice recognition on this phone")
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 5) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) voicePrompt()
+            else toast("Microphone permission is needed for voice prompt")
         }
     }
 
@@ -1731,31 +1880,26 @@ class MainActivity : Activity() {
             fileCallback = null
         }
         if (requestCode == 3 && resultCode == RESULT_OK) {
-            val uri = data?.data
-            if (uri != null) {
-                attachmentUri = uri
-                attachmentMime = contentResolver.getType(uri) ?: "application/octet-stream"
-                attachmentName = runCatching {
+            val uris = mutableListOf<Uri>()
+            data?.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+            uris.forEach { uri ->
+                val name = runCatching {
                     contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                         val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
                     }
                 }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
-                toast("Attached $attachmentName")
-                show(0)
+                attachments.add(PickedAttachment(
+                    uri, name,
+                    contentResolver.getType(uri) ?: "application/octet-stream"
+                ))
             }
-        }
-        if (requestCode == 4 && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()?.trim().orEmpty()
-            if (spoken.isNotEmpty()) {
-                val current = promptBox?.text?.toString()?.trim().orEmpty()
-                draft = if (current.isEmpty()) spoken else "$current $spoken"
+            if (uris.isNotEmpty()) {
+                toast("Attached ${uris.size} file${if (uris.size == 1) "" else "s"}")
                 show(0)
-                promptBox?.let { box ->
-                    box.requestFocus()
-                    box.setSelection(box.text.length)
-                }
             }
         }
     }

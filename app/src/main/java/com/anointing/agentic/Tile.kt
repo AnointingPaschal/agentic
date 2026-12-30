@@ -471,15 +471,22 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     }
 
     /**
-     * Attach a file/image the user picked to this chat: builds a File in the
-     * page and assigns it to the site's file input (clicking its attach
-     * button first if the input is not in the page yet).
+     * Attach picked files/images to this chat: builds Files in the page and
+     * assigns them all to the site's file input (clicking its attach button
+     * first if the input is not in the page yet), so several images upload
+     * together like a normal multi-select.
      */
-    fun attachFile(name: String, mime: String, base64: String, attempt: Int = 0, done: (Boolean) -> Unit) {
+    fun attachFiles(files: List<WorkerAttachment>, attempt: Int = 0, done: (Boolean) -> Unit) {
         val view = web ?: return done(false)
         if (!service.owns(view.url?.let { Uri.parse(it).host })) return done(false)
+        val payload = org.json.JSONArray().apply {
+            files.forEach { file ->
+                put(org.json.JSONObject()
+                    .put("name", file.name).put("mime", file.mime).put("b64", file.base64))
+            }
+        }.toString()
         val script = """
-            (function(name, mime, b64){
+            (function(files){
               var inputs = Array.from(document.querySelectorAll('input[type="file"]'));
               if (!inputs.length) {
                 var btns = Array.from(document.querySelectorAll('button, [role="button"]'));
@@ -490,27 +497,25 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
                 if (attach) attach.click();
                 return 'no-input';
               }
-              var input = inputs.filter(function(i){
-                var accept = (i.getAttribute('accept')||'').toLowerCase();
-                return !accept || accept.indexOf(mime.split('/')[0]) >= 0 || accept.indexOf('*') >= 0;
-              })[0] || inputs[0];
-              var binary = atob(b64);
-              var bytes = new Uint8Array(binary.length);
-              for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-              var file = new File([bytes], name, {type: mime});
+              var input = inputs[0];
               var transfer = new DataTransfer();
-              transfer.items.add(file);
+              files.forEach(function(f){
+                var binary = atob(f.b64);
+                var bytes = new Uint8Array(binary.length);
+                for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                transfer.items.add(new File([bytes], f.name, {type: f.mime}));
+              });
               input.files = transfer.files;
               input.dispatchEvent(new Event('input', {bubbles: true}));
               input.dispatchEvent(new Event('change', {bubbles: true}));
-              return input.files && input.files.length ? 'ok' : 'failed';
-            })(${JSONObject.quote(name)}, ${JSONObject.quote(mime)}, ${JSONObject.quote(base64)})
+              return input.files && input.files.length >= files.length ? 'ok' : 'failed';
+            })($payload)
         """.trimIndent()
         view.evaluateJavascript(script) { raw ->
             val result = raw?.trim('"') ?: ""
             when {
                 result == "ok" -> done(true)
-                attempt < 6 -> view.postDelayed({ attachFile(name, mime, base64, attempt + 1, done) }, 900)
+                attempt < 6 -> view.postDelayed({ attachFiles(files, attempt + 1, done) }, 900)
                 else -> done(false)
             }
         }
