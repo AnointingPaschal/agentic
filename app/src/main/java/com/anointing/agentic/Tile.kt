@@ -291,7 +291,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     private fun createWeb(forAccount: Account): WebView {
         val view = WebView(host)
         // Must happen before anything else touches the WebView.
-        WebViewCompat.setProfile(view, forAccount.id)
+        WebViewCompat.setProfile(view, forAccount.profileId.ifEmpty { forAccount.id })
         val cookies = WebViewCompat.getProfile(view).cookieManager
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(view, true)
@@ -594,6 +594,11 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             })()
         """
         view.evaluateJavascript(script, null)
+    }
+
+    fun loadUrl(url: String) {
+        ensureWebView()
+        web?.loadUrl(url)
     }
 
     fun cancelPending() {

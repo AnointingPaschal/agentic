@@ -26,7 +26,14 @@ enum class Service(val label: String, val url: String, val color: Int, val hosts
  * [inGrid] is the old field, kept in storage for downgrade safety; the live
  * state is the agent's active account plus its recipient flag in [Store].
  */
-data class Account(val id: String, val name: String, val service: Service, val inGrid: Boolean)
+data class Account(
+    val id: String, val name: String, val service: Service, val inGrid: Boolean,
+    /** Shared Google sign-in profile id, or "" for this account's own profile. */
+    val profileId: String = "",
+)
+
+/** A saved Google sign-in: one WebView profile signed in once, served to any grid account. */
+data class GoogleIdentity(val id: String, val label: String)
 data class SavedPrompt(val id: String, val text: String)
 
 /** An agent's brain: who it is and how it should work. Shared by all its accounts. */
@@ -48,6 +55,7 @@ class Store(context: Context) {
 
     val accounts: MutableList<Account> = mutableListOf()
     val prompts: MutableList<SavedPrompt> = mutableListOf()
+    val googleIdentities: MutableList<GoogleIdentity> = mutableListOf()
 
     /** Active account id per agent. */
     private val activeIds = mutableMapOf<Service, String>()
@@ -60,6 +68,7 @@ class Store(context: Context) {
     init {
         readAccounts()
         readPrompts()
+        readGoogleIdentities()
         readBrains()
         readMemories()
         if (!prefs.contains("accounts")) {
@@ -99,7 +108,7 @@ class Store(context: Context) {
             val service = runCatching { Service.valueOf(item.getString("service")) }.getOrNull() ?: continue
             val id = item.optString("id")
             if (id.isBlank() || accounts.any { it.id == id }) continue
-            accounts.add(Account(id, item.optString("name", service.label), service, item.optBoolean("inGrid")))
+            accounts.add(Account(id, item.optString("name", service.label), service, item.optBoolean("inGrid"), item.optString("profileId")))
         }
     }
 
@@ -224,6 +233,24 @@ class Store(context: Context) {
         }
         save()
     }
+
+    private fun readGoogleIdentities() {
+        val array = JSONArray(prefs.getString("googleIdentities", "[]"))
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            if (id.isNotBlank()) googleIdentities.add(GoogleIdentity(id, item.optString("label", "Google account")))
+        }
+    }
+
+    fun addGoogleIdentity(label: String): GoogleIdentity {
+        val identity = GoogleIdentity("google-" + UUID.randomUUID().toString(), label)
+        googleIdentities.add(identity)
+        save()
+        return identity
+    }
+
+    fun googleIdentity(id: String): GoogleIdentity? = googleIdentities.firstOrNull { it.id == id }
 
     fun nextAccountName(service: Service): String {
         var number = accountsOf(service).size + 1
@@ -407,7 +434,7 @@ class Store(context: Context) {
         accounts.forEach {
             // inGrid mirrors active+recipient so an older build still shows sensibly.
             val inGrid = it.id in recipientAccountIds
-            a.put(JSONObject().put("id", it.id).put("name", it.name).put("service", it.service.name).put("inGrid", inGrid))
+            a.put(JSONObject().put("id", it.id).put("name", it.name).put("service", it.service.name).put("inGrid", inGrid).put("profileId", it.profileId))
         }
         val p = JSONArray()
         prompts.forEach { p.put(JSONObject().put("id", it.id).put("text", it.text)) }
@@ -442,8 +469,11 @@ class Store(context: Context) {
             }
             memoryJson.put(service.name, array)
         }
+        val g = JSONArray()
+        googleIdentities.forEach { g.put(JSONObject().put("id", it.id).put("label", it.label)) }
         prefs.edit()
             .putString("accounts", a.toString())
+            .putString("googleIdentities", g.toString())
             .putString("prompts", p.toString())
             .putString("agents", agents.toString())
             .putStringSet("recipientAccounts", recipientAccountIds.toSet())

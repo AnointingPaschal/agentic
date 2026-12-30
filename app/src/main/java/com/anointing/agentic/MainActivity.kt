@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.OpenableColumns
 import android.Manifest
+import android.accounts.AccountManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.speech.RecognitionListener
@@ -593,10 +594,122 @@ class MainActivity : Activity() {
             option("Switch account", "${store.accountsOf(service).size} account(s)") { switchAccount(service, tile) }
             option("Add account", "A new separate login for ${service.label}") { addAccount(service) }
             if (account != null) option("Manage ${account.name}", "Rename, clear data or delete") { manage(account) }
+            if (account != null) option(
+                "Google sign-in",
+                store.googleIdentity(account.profileId)?.let { "Using ${it.label} · tap to change" }
+                    ?: "Save a Google sign-in and reuse it across grids"
+            ) { googleSignInSheet(service, account) }
             option("Reload", "Reload the ${service.label} site") { tile.web?.reload() }
             if (service.google) option("Open in browser", "Google may refuse sign-in here") { openOutside(service) }
         }
     }
+
+    /**
+     * Saved Google sign-ins: sign in once in a shared profile, then serve
+     * that same sign-in to any grid account (Gemini, Flow, or others).
+     * Android does not let apps import another app's Google session or
+     * password, so the first sign-in happens here; after that it is reused.
+     */
+    private fun googleSignInSheet(service: Service, account: Account) {
+        showSheet { dialog ->
+            sheetHeader(service, "Google sign-in for ${account.name}",
+                "Sign in once, reuse across grids. Pick a saved Google account to serve to this grid account.")
+            store.googleIdentities.forEach { identity ->
+                val using = account.profileId == identity.id
+                sheetRow(null, identity.label,
+                    if (using) "Serving this account now" else "Tap to serve to ${account.name}",
+                    if (using) "● Using" else "Use", using) {
+                    dialog.dismiss()
+                    serveGoogleIdentity(service, account, identity, signIn = false)
+                }
+            }
+            if (account.profileId.isNotEmpty()) {
+                sheetRow(null, "Use own profile", "Back to ${account.name}'s separate login", "", false) {
+                    dialog.dismiss()
+                    store.update(account.copy(profileId = ""))
+                    tiles.remove(account.id)?.destroy()
+                    show(0)
+                    toast("${account.name} is back on its own profile")
+                }
+            }
+            addView(pill("+  Add Google account", true) {
+                dialog.dismiss()
+                addGoogleIdentity(service, account)
+            }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(12) })
+            addView(pill("Find Google accounts on this phone", false) {
+                dialog.dismiss()
+                findPhoneGoogleAccounts(service, account)
+            }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        }
+    }
+
+    private fun addGoogleIdentity(service: Service, account: Account, preset: String = "") {
+        val input = EditText(this).apply {
+            hint = "Google email or name, e.g. onespiritgate@gmail.com"
+            setText(preset)
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Add Google account")
+            .setMessage("Label it, then sign in once in the pane. After that, this sign-in can be served to any grid account.")
+            .setView(input)
+            .setPositiveButton("Sign in") { _, _ ->
+                val label = input.text.toString().trim().ifEmpty { "Google account" }
+                val identity = store.addGoogleIdentity(label)
+                serveGoogleIdentity(service, account, identity, signIn = true)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun serveGoogleIdentity(
+        service: Service, account: Account, identity: GoogleIdentity, signIn: Boolean,
+    ) {
+        val updated = account.copy(profileId = identity.id)
+        store.update(updated)
+        tiles.remove(account.id)?.destroy()
+        store.setActive(updated)
+        openService = service
+        show(0)
+        val tile = tileForAccount(updated)
+        if (signIn) {
+            tile.loadUrl("https://accounts.google.com/")
+            toast("Sign in to ${identity.label} once — then it works across grids")
+        } else {
+            tile.loadUrl(service.url)
+            toast("${account.name} now uses ${identity.label}")
+        }
+    }
+
+    private fun findPhoneGoogleAccounts(service: Service, account: Account) {
+        if (Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(Manifest.permission.GET_ACCOUNTS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingGoogleLookup = service to account
+            requestPermissions(arrayOf(Manifest.permission.GET_ACCOUNTS), 6)
+            return
+        }
+        val names = runCatching {
+            AccountManager.get(this).getAccountsByType("com.google").map { it.name }
+        }.getOrDefault(emptyList())
+        if (names.isEmpty()) {
+            toast("Android did not share phone Google accounts with Agentic — add one and sign in once")
+            googleSignInSheet(service, account)
+            return
+        }
+        showSheet { dialog ->
+            sheetHeader(service, "Google accounts on this phone",
+                "Android shares the names only, not the sign-in. Pick one, sign in once here, then reuse it everywhere.")
+            names.forEach { name ->
+                sheetRow(null, name, "Add and sign in once", "›", false) {
+                    dialog.dismiss()
+                    addGoogleIdentity(service, account, name)
+                }
+            }
+        }
+    }
+
+    private var pendingGoogleLookup: Pair<Service, Account>? = null
 
     private fun composer(): View {
         val wrap = column()
@@ -1209,6 +1322,18 @@ class MainActivity : Activity() {
         if (requestCode == 5) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) voicePrompt()
             else toast("Microphone permission is needed for voice prompt")
+        }
+        if (requestCode == 6) {
+            val pending = pendingGoogleLookup
+            pendingGoogleLookup = null
+            if (pending != null) {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    findPhoneGoogleAccounts(pending.first, pending.second)
+                } else {
+                    toast("Permission denied — add a Google account and sign in once instead")
+                    googleSignInSheet(pending.first, pending.second)
+                }
+            }
         }
     }
 
