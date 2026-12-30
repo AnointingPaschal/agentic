@@ -175,6 +175,11 @@ class Store(context: Context) {
         prefs.edit().putBoolean("hideSiteBox_" + service.name, hide).apply()
     }
 
+    /** Google OAuth Web client ID (server client) for Sign in with Google. */
+    var googleWebClientId: String
+        get() = prefs.getString("googleWebClientId", "") ?: ""
+        set(value) { prefs.edit().putString("googleWebClientId", value.trim()).apply() }
+
     var proxyMode: String
         get() = prefs.getString("proxyMode", "direct") ?: "direct"
         set(value) { prefs.edit().putString("proxyMode", value).apply() }

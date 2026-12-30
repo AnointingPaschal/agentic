@@ -29,6 +29,12 @@ jobs:
             keytool -genkeypair -keystore signing/agentic.keystore -storepass android -keypass android \
               -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Agentic"
           fi
+      - name: Signing SHA-1 for Google OAuth registration
+        id: sha
+        run: |
+          SHA=$(keytool -list -v -keystore signing/agentic.keystore -storepass android -alias androiddebugkey | grep -i 'SHA1:' | head -1 | sed 's/.*SHA1: //')
+          echo "AGENTIC_SHA1=$SHA" >> "$GITHUB_ENV"
+          echo "Signing SHA-1: $SHA"
       - run: gradle :app:assembleDebug --no-daemon
         env:
           AGENTIC_PROXY_HOST: ${{ secrets.AGENTIC_PROXY_HOST }}

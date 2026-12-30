@@ -11,6 +11,14 @@ import android.content.Intent
 import android.provider.OpenableColumns
 import android.Manifest
 import android.accounts.AccountManager
+import android.os.CancellationSignal
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import android.content.pm.PackageManager
 import android.os.Build
 import android.speech.RecognitionListener
@@ -632,7 +640,11 @@ class MainActivity : Activity() {
                     toast("${account.name} is back on its own profile")
                 }
             }
-            addView(pill("+  Add Google account", true) {
+            addView(pill("Sign in with Google (OAuth)", true) {
+                dialog.dismiss()
+                googleOAuth(service, account)
+            }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(12) })
+            addView(pill("+  Add Google account manually", false) {
                 dialog.dismiss()
                 addGoogleIdentity(service, account)
             }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(12) })
@@ -679,6 +691,76 @@ class MainActivity : Activity() {
             tile.loadUrl(service.url)
             toast("${account.name} now uses ${identity.label}")
         }
+    }
+
+    /**
+     * Google OAuth (Sign in with Google via Credential Manager).
+     * Needs a Web client ID from his Google Cloud project, with an Android
+     * OAuth client registered for package com.anointing.agentic + the
+     * signing SHA-1 shown in the setup dialog. OAuth verifies the Google
+     * identity; the shared profile then signs into Google web once and is
+     * served across grids (OAuth tokens alone cannot create a Flow/Gemini
+     * web session — Google does not allow that).
+     */
+    private fun googleOAuth(service: Service, account: Account) {
+        val clientId = store.googleWebClientId
+        if (clientId.isBlank() || !clientId.endsWith(".apps.googleusercontent.com")) {
+            val input = EditText(this).apply {
+                hint = "xxxx.apps.googleusercontent.com"
+                setText(clientId)
+                setSingleLine(true)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Google OAuth setup (one time)")
+                .setMessage(
+                    "In Google Cloud Console, in one project:\n" +
+                    "1. Create an Android OAuth client: package com.anointing.agentic, SHA-1 " +
+                    BuildConfig.SIGNING_SHA1.ifEmpty { "(shown in Settings after this build)" } + "\n" +
+                    "2. Create a Web OAuth client and paste its Client ID here.\n\n" +
+                    "Then Sign in with Google shows your phone's Google accounts."
+                )
+                .setView(input)
+                .setPositiveButton("Save and sign in") { _, _ ->
+                    store.googleWebClientId = input.text.toString().trim()
+                    if (store.googleWebClientId.isNotBlank()) googleOAuth(service, account)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        val option = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(clientId)
+            .setAutoSelectEnabled(false)
+            .build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(option)
+            .build()
+        CredentialManager.create(this).getCredentialAsync(
+            this, request, CancellationSignal(),
+            { runnable -> runOnUiThread(runnable) },
+            object : androidx.credentials.CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
+                override fun onResult(result: GetCredentialResponse) {
+                    val credential = result.credential
+                    if (credential is CustomCredential &&
+                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                    ) {
+                        val google = GoogleIdTokenCredential.createFrom(credential.data)
+                        val email = google.id
+                        val identity = store.googleIdentities.firstOrNull { it.label == email }
+                            ?: store.addGoogleIdentity(email)
+                        toast("Google OAuth verified: $email")
+                        serveGoogleIdentity(service, account, identity, signIn = true)
+                    } else {
+                        toast("Unexpected credential type from Google")
+                    }
+                }
+
+                override fun onError(e: GetCredentialException) {
+                    toast("Google OAuth failed: ${e.message ?: e.type}")
+                }
+            }
+        )
     }
 
     private fun findPhoneGoogleAccounts(service: Service, account: Account) {
@@ -1683,6 +1765,7 @@ class MainActivity : Activity() {
             "Agent icons" to "Each agent shows its site's own icon once the site loads, cached on this phone. Until then you see its letter.",
             "Your passwords" to "You type them into the real sites. Agentic does not read or store them.",
             "Gemini and Flow" to "Google may refuse to sign in here. Use the arrow button to open the site in your browser.",
+            "Google OAuth" to "Package com.anointing.agentic · signing SHA-1 " + BuildConfig.SIGNING_SHA1.ifEmpty { "unavailable in this build" } + ". Register an Android OAuth client with these, create a Web OAuth client in the same Google Cloud project, then paste the Web Client ID in Google sign-in.",
             "Agent Worker" to "One worker runs your prompt across the ticked accounts of the active agent only after you tap the prompt button, with status, retry and cancel. Fill only stops at a filled chat for your tap on send; fill + send also clicks each site's send button. Some sites limit scripts or multiple accounts, so check their terms.",
             "Grid" to "Select the active agent at the top right. Its accounts show in the horizontal grid below; touch one and it opens in the pane below. All its accounts share one brain and memory.",
             "Brain and memory" to "Stored only on this phone, separate for each agent and shared by all its accounts. Memory holds prompts filled from Agentic and replies you choose to save. Export or delete it from the agent's Memory screen.",
