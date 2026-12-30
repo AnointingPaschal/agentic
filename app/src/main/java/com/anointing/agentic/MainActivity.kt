@@ -154,9 +154,7 @@ class MainActivity : Activity() {
 
         val top = row().apply { setPadding(dp(16), dp(10), dp(12), dp(8)) }
         top.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_logo)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            scaleX = 1f
+            setImageResource(R.drawable.ic_mark)
             background = shape(Palette.surface, 14, Palette.line)
             clipToOutline = true
             lift(3)
