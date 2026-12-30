@@ -411,40 +411,40 @@ class MainActivity : Activity() {
         if (tab == 0) show(0)
     }
 
-    private fun recipientAccounts(): List<Account> = store.recipientAccounts()
+    /**
+     * Worker targets are only the ticked accounts of the ACTIVE agent —
+     * the ones in the grid on screen. Ticks on other agents are remembered
+     * for when that agent becomes active, but never sent to from here.
+     */
+    private fun recipientAccounts(): List<Account> =
+        store.recipientAccounts().filter { it.service == (openService ?: Service.MUSE) }
 
     private fun updateRecipientLabel() {
         val targets = recipientAccounts()
-        recipientLabel?.text = if (targets.isEmpty()) "Fill: nobody chosen yet"
+        recipientLabel?.text = if (targets.isEmpty()) "Fill: tick Send on an account above"
         else "Fill: " + targets.joinToString(", ") { it.name }
     }
 
     private fun chooseRecipients() {
-        if (store.accounts.isEmpty()) {
-            toast("Add an account first")
+        val agent = openService ?: Service.MUSE
+        val mine = store.accountsOf(agent)
+        if (mine.isEmpty()) {
+            toast("Add a ${agent.label} account first")
             return
         }
         showSheet { dialog ->
-            sheetHeader(null, "Who receives the prompt?",
-                "Tick accounts. Several accounts of one agent share its brain and memory.")
-            Service.values().forEach { service ->
-                val mine = store.accountsOf(service)
-                if (mine.isEmpty()) return@forEach
-                addView(label(service.label.uppercase(), 11f, Palette.muted, true).apply {
-                    letterSpacing = 0.1f
-                    setPadding(dp(4), dp(8), 0, dp(6))
-                })
-                mine.forEach { account ->
-                    val on = store.isRecipientAccount(account)
-                    sheetRow(service, account.name,
-                        if (account.id == store.activeAccount(service)?.id) "Open below" else "Tap to choose",
-                        if (on) "✓ Send" else "Send", on) {
-                        store.setRecipientAccount(account, !on)
-                        tiles[account.id]?.refreshHeader()
-                        updateRecipientLabel()
-                        dialog.dismiss()
-                        chooseRecipients()
-                    }
+            sheetHeader(agent, "Who receives the prompt?",
+                "Only ${agent.label} accounts in the active grid. They share one brain and memory.")
+            mine.forEach { account ->
+                val on = store.isRecipientAccount(account)
+                sheetRow(agent, account.name,
+                    if (account.id == store.activeAccount(agent)?.id) "Open below" else "Tap to choose",
+                    if (on) "✓ Send" else "Send", on) {
+                    store.setRecipientAccount(account, !on)
+                    tiles[account.id]?.refreshHeader()
+                    updateRecipientLabel()
+                    dialog.dismiss()
+                    chooseRecipients()
                 }
             }
             addView(pill("Done", true) { dialog.dismiss(); if (tab == 0) show(0) }.lift(4),
@@ -546,7 +546,7 @@ class MainActivity : Activity() {
         summary.addView(label("Choose", 12f, Palette.accent, true).apply {
             setPadding(dp(10), dp(5), dp(10), dp(5))
             background = ripple(shape(Palette.tint, 14))
-            contentDescription = "Choose which agents receive the prompt"
+            contentDescription = "Choose which accounts of the active agent receive the prompt"
             setOnClickListener { chooseRecipients() }
         })
         wrap.addView(summary, lp(MATCH, WRAP))
@@ -730,7 +730,7 @@ class MainActivity : Activity() {
                 removeAllViews()
                 sheetHandle()
                 sheetHeader(null, "Agent Worker",
-                    "One worker runs your prompt across the chosen agents, one at a time, with retry if one fails.")
+                    "One worker runs your prompt across the ticked accounts of the active agent, one at a time, with retry if one fails.")
                 val modeRow = row()
                 listOf(false to "Fill only", true to "Fill + send").forEach { (send, title) ->
                     val on = store.workerSend == send
@@ -796,7 +796,7 @@ class MainActivity : Activity() {
         if (text.isBlank()) return
         val targets = recipientAccounts()
         if (targets.isEmpty()) {
-            toast("Choose at least one agent to receive the prompt")
+            toast("Tick Send on an account in the active grid first")
             chooseRecipients()
             return
         }
@@ -1151,7 +1151,7 @@ class MainActivity : Activity() {
             "Agent icons" to "Each agent shows its site's own icon once the site loads, cached on this phone. Until then you see its letter.",
             "Your passwords" to "You type them into the real sites. Agentic does not read or store them.",
             "Gemini and Flow" to "Google may refuse to sign in here. Use the arrow button to open the site in your browser.",
-            "Agent Worker" to "One worker runs your prompt across the chosen agents after you tap the prompt button, with status, retry and cancel. Fill only stops at a filled chat for your tap on send; fill + send also clicks each site's send button. Some sites limit scripts or multiple accounts, so check their terms.",
+            "Agent Worker" to "One worker runs your prompt across the ticked accounts of the active agent only after you tap the prompt button, with status, retry and cancel. Fill only stops at a filled chat for your tap on send; fill + send also clicks each site's send button. Some sites limit scripts or multiple accounts, so check their terms.",
             "Grid" to "Select the active agent at the top right. Its accounts show in the horizontal grid below; touch one and it opens in the pane below. All its accounts share one brain and memory.",
             "Brain and memory" to "Stored only on this phone, separate for each agent and shared by all its accounts. Memory holds prompts filled from Agentic and replies you choose to save. Export or delete it from the agent's Memory screen.",
             "Continue here" to "Fills a new account's chat with the agent's instructions, a short summary of memory and where you stopped. You review it and tap send.",

@@ -29,8 +29,9 @@ use WebView profiles).
 ## Shared prompt and Agent Worker
 
 - Choose who receives it with the **Send** toggle on each account card, or
-  **Choose** above the prompt box. Targets are accounts, so several
-  accounts of one agent can run the same prompt.
+  **Choose** above the prompt box. Targets are accounts of the **active agent only** — the grid on screen —
+  so several of its accounts can run the same prompt, and other agents
+  are never sent to from here.
 - Tap the prompt button and the **Agent Worker** runs the job across the
   chosen accounts one at a time, opening each below the account grid as it
   works, with a live status strip, a Worker panel (per-account state and
