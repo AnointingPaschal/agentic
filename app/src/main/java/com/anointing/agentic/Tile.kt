@@ -94,10 +94,16 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         names.addView(nameLabel)
         names.addView(statusRow)
         topRow.addView(names, lp(0, WRAP, 1f))
-        focusButton = host.iconButton(R.drawable.ic_expand, "Select agent", 32) {
-            host.selectAgentSheet()
+        topRow.addView(host.iconButton(R.drawable.ic_reload, "Reload ${service.label}", 32) {
+            reload()
+        })
+        focusButton = host.iconButton(R.drawable.ic_expand, "Full screen", 32) {
+            account?.let { host.toggleFullscreen(it) }
         }
         topRow.addView(focusButton)
+        topRow.addView(host.iconButton(R.drawable.ic_close, "Close ${service.label} pane", 32) {
+            account?.let { host.closeAccount(it) }
+        })
         topRow.addView(host.iconButton(R.drawable.ic_more, "${service.label} options", 32) {
             host.agentMenu(service, this)
         })
@@ -171,7 +177,6 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     /** Main pane below the account grid: compact header, chat fills the rest. */
     fun setFocused(focused: Boolean) {
         focusedPane = focused
-        focusButton.visibility = GONE
         secondRow.visibility = GONE
         body.visibility = VISIBLE
         ensureWeb()
@@ -179,6 +184,22 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     }
 
     fun statusText(): String = if (account == null) "No account" else status
+
+    fun setFullscreen(on: Boolean) {
+        focusButton.setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_expand)
+        focusButton.contentDescription = if (on) "Exit full screen" else "Full screen"
+    }
+
+    fun reload() {
+        val view = web
+        if (view == null) {
+            ensureWeb()
+        } else {
+            status = "Loading…"
+            refreshHeader()
+            view.reload()
+        }
+    }
 
     /** Point this agent at an account (or none), keeping the card alive. */
     fun setAccount(next: Account?) {

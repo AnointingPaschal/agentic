@@ -43,6 +43,8 @@ class MainActivity : Activity() {
     private var promptBox: EditText? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var profilesSupported = false
+    private var fullscreenAccountId: String? = null
+    private val closedAccountIds = mutableSetOf<String>()
 
     private val tabs = listOf(
         "Agents" to R.drawable.ic_grid,
@@ -116,6 +118,7 @@ class MainActivity : Activity() {
                 else -> settingsScreen()
             }, ViewGroup.LayoutParams(MATCH, MATCH)
         )
+        nav.visibility = if (index == 0 && fullscreenAccountId != null) View.GONE else View.VISIBLE
         drawNav()
     }
 
@@ -151,6 +154,16 @@ class MainActivity : Activity() {
 
     private fun gridScreen(): View {
         val page = column()
+        // Full screen: the account fills the whole screen, header icons stay.
+        val fullscreenAccount = store.accounts.firstOrNull { it.id == fullscreenAccountId }
+        if (fullscreenAccount != null) {
+            val tile = tileForAccount(fullscreenAccount)
+            tile.setFocused(true)
+            tile.setFullscreen(true)
+            page.addView(tile, lp(MATCH, MATCH))
+            return page
+        }
+        fullscreenAccountId = null
         if (!profilesSupported) {
             page.addView(header("Update needed", "Separate logins need a newer Android System WebView."))
             page.addView(pill("Open Play Store", true) {
@@ -233,9 +246,32 @@ class MainActivity : Activity() {
             page.addView(empty, lp(MATCH, 0, 1f).apply {
                 setMargins(dp(12), dp(2), dp(12), dp(2))
             })
+        } else if (active.id in closedAccountIds) {
+            val closed = column().apply {
+                gravity = Gravity.CENTER
+                background = shape(Palette.surface, 20, Palette.line)
+                setPadding(dp(24), dp(24), dp(24), dp(24))
+                lift(2)
+            }
+            closed.addView(agentIconView(agent, 56), lp(dp(56), dp(56)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+            closed.addView(label("${active.name} is closed", 17f, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, 0)
+            })
+            closed.addView(label("Touch its card above to open it again. Its login stays saved.", 13f, Palette.muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, dp(14))
+            })
+            closed.addView(pill("Open ${active.name}", true) { openAccount(active) })
+            page.addView(closed, lp(MATCH, 0, 1f).apply {
+                setMargins(dp(12), dp(2), dp(12), dp(2))
+            })
         } else {
             val tile = tileForAccount(active)
             tile.setFocused(true)
+            tile.setFullscreen(false)
             page.addView(tile, lp(MATCH, 0, 1f).apply {
                 setMargins(dp(12), dp(2), dp(12), dp(2))
             })
@@ -282,6 +318,7 @@ class MainActivity : Activity() {
         })
         card.addView(label(
             when {
+                account.id in closedAccountIds -> "● Closed"
                 isActive -> "● Open below"
                 tile != null -> "● " + tile.statusText()
                 else -> "Tap to open"
@@ -318,6 +355,25 @@ class MainActivity : Activity() {
         openService = account.service
         store.openService = account.service
         store.setActive(account)
+        closedAccountIds.remove(account.id)
+        show(0)
+    }
+
+    /** Full screen opens the account over the whole screen; tap again to exit. */
+    fun toggleFullscreen(account: Account) {
+        fullscreenAccountId = if (fullscreenAccountId == account.id) null else account.id
+        openService = account.service
+        store.openService = account.service
+        store.setActive(account)
+        closedAccountIds.remove(account.id)
+        show(0)
+    }
+
+    /** Close icon: closes the pane and its WebView; the login stays saved. */
+    fun closeAccount(account: Account) {
+        if (fullscreenAccountId == account.id) fullscreenAccountId = null
+        closedAccountIds.add(account.id)
+        dropTile(account.id)
         show(0)
     }
 
@@ -1332,6 +1388,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         val web = openService?.let { store.activeAccount(it) }?.let { tiles[it.id]?.web }
         when {
+            fullscreenAccountId != null -> { fullscreenAccountId = null; show(0) }
             subScreen != null -> show(0)
             tab == 0 && web != null && web.canGoBack() -> web.goBack()
             tab != 0 -> show(0)
