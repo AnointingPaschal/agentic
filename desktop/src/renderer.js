@@ -315,7 +315,7 @@ $('googleOAuth').onclick = () => {
 };
 if (window.agenticDesktop.onOAuthResult) {
   window.agenticDesktop.onOAuthResult(({token, email}) => {
-    if (token) store.backendToken = token;
+    if (token) store.backendToken = token; if (email) store.googleProfileEmail = email;
     if (email) {
       let g = store.google.find(x => x.label === email);
       if (!g) { g = {id:'google-'+Date.now(), label:email}; store.google.push(g); }
@@ -325,3 +325,16 @@ if (window.agenticDesktop.onOAuthResult) {
   });
 }
 render();
+
+// Google profile beside the (compact) agent selector
+function renderProfile() {
+  const email = store.googleProfileEmail || (store.google[0] && store.google[0].label) || '';
+  $('profileBtn').innerHTML = email
+    ? `<span style="display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#5b4ee6;color:#fff;font-weight:700">${email[0].toUpperCase()}</span> ${email.split('@')[0]}`
+    : G_LOGO + ' Sign in';
+}
+$('profileBtn').onclick = () => $('googleBtn').click();
+const _render2 = render;
+render = function() { _render2(); renderProfile(); };
+const _oauthCb = window.agenticDesktop.onOAuthResult;
+renderProfile();

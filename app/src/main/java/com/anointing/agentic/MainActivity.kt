@@ -242,8 +242,48 @@ class MainActivity : Activity() {
         selector.addView(label(agent.label + "  ▾", 14f, Palette.text, true).apply {
             setPadding(dp(8), 0, 0, 0)
         })
-        val rightColumn = column().apply { gravity = Gravity.END }
-        rightColumn.addView(selector)
+        selector.layoutParams = lp(WRAP, WRAP)
+        val rightColumn = column().apply {
+            gravity = Gravity.END
+            layoutParams = lp(WRAP, WRAP)
+        }
+        val selectorRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        selectorRow.addView(selector)
+        // Google auth profile sits in the space the wide selector wasted.
+        val profileEmail = store.googleProfileEmail.ifBlank {
+            store.googleIdentity(active?.profileId ?: "")?.label ?: store.googleIdentities.firstOrNull()?.label ?: ""
+        }
+        val profile = row().apply {
+            background = ripple(shape(Palette.surface, 20, Palette.line))
+            setPadding(dp(4), dp(4), dp(10), dp(4))
+            lift(2)
+            contentDescription = if (profileEmail.isBlank()) "Sign in with Google"
+                else "Google account $profileEmail"
+            layoutParams = lp(WRAP, WRAP).apply { marginStart = dp(8) }
+            setOnClickListener {
+                val account = store.activeAccount(agent)
+                if (account == null) addAccount(agent) else googleSignInSheet(agent, account)
+            }
+        }
+        profile.addView(label(
+            if (profileEmail.isBlank()) "G" else profileEmail.first().uppercase(),
+            13f, Palette.surface, true
+        ).apply {
+            gravity = Gravity.CENTER
+            background = gradient(15)
+            layoutParams = lp(dp(30), dp(30))
+        })
+        profile.addView(label(
+            if (profileEmail.isBlank()) "Sign in" else profileEmail.substringBefore("@"),
+            12f, Palette.text, true
+        ).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(7), 0, 0, 0)
+            layoutParams = lp(WRAP, WRAP)
+        })
+        selectorRow.addView(profile)
+        rightColumn.addView(selectorRow)
         val modeSwitch = row().apply {
             background = shape(Palette.raised, 14, Palette.line)
             setPadding(dp(3), dp(3), dp(3), dp(3))
@@ -262,17 +302,6 @@ class MainActivity : Activity() {
         val modeRow = row().apply {
             layoutParams = lp(WRAP, WRAP).apply { topMargin = dp(6) }
         }
-        modeRow.addView(label("G  Google", 11f, Palette.accent, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(11), dp(7), dp(11), dp(7))
-            background = ripple(shape(Palette.surface, 14, Palette.accent))
-            contentDescription = "Google sign-in and OAuth for the active account"
-            layoutParams = lp(WRAP, WRAP).apply { marginEnd = dp(6) }
-            setOnClickListener {
-                val account = store.activeAccount(agent)
-                if (account == null) addAccount(agent) else googleSignInSheet(agent, account)
-            }
-        })
         modeRow.addView(label("Check", 11f, Palette.accent, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(11), dp(7), dp(11), dp(7))
@@ -779,6 +808,7 @@ class MainActivity : Activity() {
             } catch (_: Exception) { "" }
             runOnUiThread {
                 if (token.isNotEmpty()) store.backendToken = token
+                store.googleProfileEmail = email
                 val identity = store.googleIdentities.firstOrNull { it.label == email }
                     ?: store.addGoogleIdentity(email)
                 toast(if (token.isNotEmpty()) "Google OAuth verified by backend: $email"
@@ -800,6 +830,7 @@ class MainActivity : Activity() {
         val token = data.getQueryParameter("token").orEmpty()
         val email = data.getQueryParameter("email").orEmpty()
         if (token.isNotEmpty()) store.backendToken = token
+        if (email.isNotBlank()) store.googleProfileEmail = email
         if (email.isBlank()) return
         val identity = store.googleIdentities.firstOrNull { it.label == email }
             ?: store.addGoogleIdentity(email)
