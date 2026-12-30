@@ -31,7 +31,12 @@ import android.widget.Toast
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URL
 import java.util.concurrent.Executors
+import org.json.JSONObject
 import androidx.webkit.WebViewFeature
 
 class MainActivity : Activity() {
@@ -54,6 +59,7 @@ class MainActivity : Activity() {
     private var fullscreenAccountId: String? = null
     private val closedAccountIds = mutableSetOf<String>()
     private val proxyTunnel = OracleProxyTunnel()
+    private var proxyLocalPort: Int = -1
     private var proxyLabel: android.widget.TextView? = null
     private var attachmentUri: Uri? = null
     private var attachmentName: String = ""
@@ -239,7 +245,20 @@ class MainActivity : Activity() {
                 setOnClickListener { setProxyMode(mode) }
             })
         }
-        rightColumn.addView(modeSwitch)
+        val modeRow = row().apply {
+            layoutParams = lp(WRAP, WRAP).apply { topMargin = dp(6) }
+        }
+        modeRow.addView(label("Check", 11f, Palette.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            background = ripple(shape(Palette.tint, 14, Palette.line))
+            contentDescription = "Anonymity check"
+            layoutParams = lp(WRAP, WRAP).apply { marginEnd = dp(6) }
+            setOnClickListener { anonymityCheck() }
+        })
+        modeSwitch.layoutParams = lp(WRAP, WRAP)
+        modeRow.addView(modeSwitch)
+        rightColumn.addView(modeRow)
         top.addView(rightColumn)
         page.addView(top, lp(MATCH, WRAP))
 
@@ -687,6 +706,103 @@ class MainActivity : Activity() {
         return wrap
     }
 
+    private data class ExitInfo(
+        val ip: String, val city: String, val region: String,
+        val country: String, val timezone: String, val org: String,
+    )
+
+    private fun fetchExit(proxy: Proxy?): ExitInfo? = try {
+        val connection = (if (proxy == null) URL("https://ipapi.co/json/").openConnection()
+            else URL("https://ipapi.co/json/").openConnection(proxy)) as HttpURLConnection
+        connection.connectTimeout = 12000
+        connection.readTimeout = 12000
+        connection.setRequestProperty("User-Agent", "Agentic anonymity check")
+        val text = connection.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(text)
+        ExitInfo(
+            json.optString("ip"), json.optString("city"), json.optString("region"),
+            json.optString("country_name"), json.optString("timezone"), json.optString("org")
+        ).takeIf { it.ip.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Anonymity check: measures the real exit through the selected route
+     * (through the Oracle tunnel in Proxy mode) and compares it with the
+     * direct exit, so a leak is visible instead of assumed away.
+     */
+    private fun anonymityCheck() {
+        showSheet {
+            sheetHeader(null, "Anonymity check", "Checking your exit through ${routingText()}…")
+            addView(label("Measuring exit IP, location and network…", 13f, Palette.muted).apply {
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+            })
+        }
+        Thread {
+            if (store.proxyMode == "proxy" && proxyLocalPort <= 0 &&
+                BuildConfig.PROXY_HOST.isNotEmpty() && BuildConfig.PROXY_TOKEN.isNotEmpty()
+            ) {
+                proxyLocalPort = runCatching {
+                    proxyTunnel.start(
+                        BuildConfig.PROXY_HOST, 8443,
+                        BuildConfig.PROXY_TOKEN, BuildConfig.PROXY_FINGERPRINT
+                    )
+                }.getOrElse { -1 }
+            }
+            val routed = if (store.proxyMode == "proxy") {
+                if (proxyLocalPort > 0) fetchExit(
+                    Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyLocalPort))
+                ) else null
+            } else fetchExit(null)
+            val direct = if (store.proxyMode == "proxy") fetchExit(null) else routed
+            runOnUiThread { anonymityResults(routed, direct) }
+        }.start()
+    }
+
+    private fun anonymityResults(routed: ExitInfo?, direct: ExitInfo?) {
+        val proxyOn = store.proxyMode == "proxy"
+        showSheet { dialog ->
+            sheetHeader(null, "Anonymity check", routingText())
+            if (routed == null) {
+                addView(label(
+                    if (proxyOn) "Proxy exit could not be measured — the tunnel is not answering. Pages stay blocked, not Direct."
+                    else "Exit could not be measured. Check your connection and try again.",
+                    13f, Palette.muted
+                ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+            } else {
+                val location = listOf(routed.city, routed.region, routed.country)
+                    .filter { it.isNotEmpty() }.joinToString(", ")
+                sheetRow(null, "Exit IP", routed.ip, if (proxyOn) "Proxy" else "Direct", proxyOn) { }
+                sheetRow(null, "Location", location.ifEmpty { "Unknown" }, "", false) { }
+                sheetRow(null, "Timezone", routed.timezone.ifEmpty { "Unknown" }, "", false) { }
+                sheetRow(null, "Network", routed.org.ifEmpty { "Unknown" }, "", false) { }
+                val verdict = when {
+                    !proxyOn -> "Direct mode: sites see your real connection and location."
+                    direct != null && direct.ip == routed.ip ->
+                        "⚠ Leak: proxy exit matches your direct IP. Do not rely on Proxy until this changes."
+                    routed.country.contains("United States", ignoreCase = true) ->
+                        "✓ Agents are running on the Oracle US proxy. Sites see this exit, not your connection."
+                    else ->
+                        "Proxy is on, but the exit is not in the United States. Check the Oracle server."
+                }
+                addView(label(verdict, 13f, Palette.text, true).apply {
+                    setPadding(dp(4), dp(12), dp(4), dp(4))
+                })
+                if (proxyOn && direct != null && direct.ip != routed.ip) {
+                    addView(label("Your direct IP (${direct.ip}) is different — it is not what sites see in Proxy mode.",
+                        12f, Palette.muted).apply { setPadding(dp(4), dp(2), dp(4), dp(4)) })
+                }
+                addView(label("Checks exit IP, location, timezone and network. It does not test DNS or WebRTC leaks.",
+                    11f, Palette.muted).apply { setPadding(dp(4), dp(6), dp(4), dp(4)) })
+            }
+            addView(pill("Check again", true) { dialog.dismiss(); anonymityCheck() }.lift(4),
+                lp(MATCH, WRAP).apply { topMargin = dp(10) })
+            addView(pill("Close", false) { dialog.dismiss() },
+                lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        }
+    }
+
     private fun routingText(): String =
         if (store.proxyMode == "proxy") "Proxy · Oracle US (Ashburn)"
         else "Direct · your connection"
@@ -714,6 +830,7 @@ class MainActivity : Activity() {
             ProxyController.getInstance().clearProxyOverride(Executors.newSingleThreadExecutor()) {
                 runOnUiThread {
                     proxyTunnel.stop()
+                    proxyLocalPort = -1
                     if (reloadAfter) reloadOpenTile()
                 }
             }
@@ -729,6 +846,7 @@ class MainActivity : Activity() {
             val port = runCatching {
                 proxyTunnel.start(BuildConfig.PROXY_HOST, 8443, BuildConfig.PROXY_TOKEN, BuildConfig.PROXY_FINGERPRINT)
             }.getOrElse { -1 }
+            proxyLocalPort = port
             runOnUiThread {
                 if (store.proxyMode != "proxy") return@runOnUiThread
                 val rule = if (port > 0) "SOCKS://127.0.0.1:$port" else "SOCKS://127.0.0.1:9"
