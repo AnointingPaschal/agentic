@@ -57,6 +57,8 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
     private val progress: ProgressBar
     private var status = "Loading…"
     private var pendingFill: Pair<String, (Boolean) -> Unit>? = null
+    var lastFillReason: String = ""
+        private set
 
     init {
         orientation = VERTICAL
@@ -391,26 +393,81 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         fillNow(text, done)
     }
 
-    private fun fillNow(text: String, done: (Boolean) -> Unit) {
-        val view = web ?: return done(false)
-        if (!service.owns(view.url?.let { Uri.parse(it).host })) return done(false)
+    private fun fillNow(text: String, done: (Boolean) -> Unit, attempt: Int = 0) {
+        val view = web ?: run { lastFillReason = "account not open"; return done(false) }
+        if (!service.owns(view.url?.let { Uri.parse(it).host })) {
+            lastFillReason = "page still loading or sign-in page"
+            if (attempt < 14) {
+                view.postDelayed({ fillNow(text, done, attempt + 1) }, 1000)
+            } else done(false)
+            return
+        }
         val script = """
             (function(t){
-              var boxes = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]'))
-                .filter(function(e){ var r = e.getBoundingClientRect(); return r.width > 40 && r.height > 10 && !e.disabled && !e.readOnly; });
-              var el = boxes[boxes.length - 1];
-              if (!el) return false;
+              var boxes = Array.from(document.querySelectorAll(
+                'textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]'))
+                .filter(function(e){
+                  var r = e.getBoundingClientRect();
+                  var hint = ((e.getAttribute('placeholder')||'') + ' ' +
+                    (e.getAttribute('aria-label')||'') + ' ' +
+                    (e.getAttribute('autocomplete')||'')).toLowerCase();
+                  if (/password|e-?mail|phone|username|one-time|otp/.test(hint)) return false;
+                  var style = window.getComputedStyle(e);
+                  return r.width > 40 && r.height > 10 && !e.disabled && !e.readOnly &&
+                    style.display !== 'none' && style.visibility !== 'hidden';
+                })
+                .map(function(e){
+                  var r = e.getBoundingClientRect();
+                  var hint = ((e.getAttribute('placeholder')||'') + ' ' +
+                    (e.getAttribute('aria-label')||'')).toLowerCase();
+                  var score = r.top;
+                  if (/ask|message|chat|prompt|describe|type/.test(hint)) score += 10000;
+                  return {e:e, score:score};
+                })
+                .sort(function(a,b){ return b.score - a.score; });
+              if (!boxes.length) return 'no-box';
+              var el = boxes[0].e;
               el.focus();
-              if (el.tagName === 'TEXTAREA') {
-                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, t);
-                el.dispatchEvent(new Event('input', {bubbles: true}));
-                return true;
+              el.click();
+              var probe = t.substring(0, Math.min(24, t.length));
+              function filled(){
+                var value = (el.value !== undefined ? el.value : el.textContent) || '';
+                return value.indexOf(probe) >= 0;
               }
-              document.execCommand('selectAll', false, null);
-              return document.execCommand('insertText', false, t);
+              if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+                var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, t);
+                el.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: t}));
+                el.dispatchEvent(new Event('change', {bubbles: true}));
+              } else {
+                document.execCommand('selectAll', false, null);
+                document.execCommand('insertText', false, t);
+                if (!filled()) {
+                  el.textContent = t;
+                  el.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: t}));
+                }
+              }
+              return filled() ? 'ok' : 'not-filled';
             })(${JSONObject.quote(text)})
         """.trimIndent()
-        view.evaluateJavascript(script) { done(it == "true") }
+        view.evaluateJavascript(script) { raw ->
+            val result = raw?.trim('"') ?: ""
+            when {
+                result == "ok" -> { lastFillReason = ""; done(true) }
+                attempt < 14 -> {
+                    lastFillReason = if (result == "no-box")
+                        "no chat box found — sign in on that account first"
+                    else "chat box would not accept the text"
+                    view.postDelayed({ fillNow(text, done, attempt + 1) }, 1000)
+                }
+                else -> {
+                    lastFillReason = if (result == "no-box")
+                        "no chat box found — sign in on that account first"
+                    else "chat box would not accept the text"
+                    done(false)
+                }
+            }
+        }
     }
 
     fun cancelPending() {

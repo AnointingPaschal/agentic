@@ -103,7 +103,7 @@ class AgentWorker(private val host: MainActivity) {
             if (job.cancelled) return@fill
             if (!filled) {
                 job.states[account.id] = WorkerState.FAILED
-                job.log.add("${account.name}: could not fill (sign in first, then retry)")
+                job.log.add("${account.name}: could not fill — ${tile.lastFillReason.ifBlank { "sign in first, then retry" }}")
                 host.onWorkerChanged()
                 runNext(job, index + 1)
                 return@fill
