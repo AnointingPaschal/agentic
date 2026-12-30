@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private var openService: Service? = null
     private var recipientLabel: android.widget.TextView? = null
     private var accordion: LinearLayout? = null
+    private var subScreen: String? = null
     private var draft = ""
     private var promptBox: EditText? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -95,6 +96,7 @@ class MainActivity : Activity() {
     }
 
     private fun show(index: Int) {
+        subScreen = null
         promptBox?.let { draft = it.text.toString() }
         promptBox = null
         tab = index
@@ -244,7 +246,7 @@ class MainActivity : Activity() {
 
     fun isRecipient(service: Service) = store.isRecipient(service)
 
-    fun agentDisplayName(service: Service) = service.label
+    fun agentDisplayName(service: Service) = store.brain(service).name.ifBlank { service.label }
 
     fun toggleRecipient(service: Service) {
         if (store.activeAccount(service) == null) {
@@ -325,24 +327,35 @@ class MainActivity : Activity() {
                     updateRecipientLabel()
                     if (tab != 0) show(tab)
                     toast("${service.label} is now ${chosen.name}")
+                    if (store.hasBrainOrMemory(service)) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Continue here?")
+                            .setMessage("Fill ${chosen.name} with ${agentDisplayName(service)}'s instructions, a short summary of memory and where you stopped. You review it and tap send.")
+                            .setPositiveButton("Continue here") { _, _ -> continueHere(service) }
+                            .setNegativeButton("Not now", null)
+                            .show()
+                    }
                 }
             }.show()
     }
 
     fun agentMenu(service: Service, tile: Tile) {
         val account = store.activeAccount(service)
-        val options = mutableListOf("Switch account", "Add account")
+        val options = mutableListOf("Continue here", "Save a reply", "Brain", "Memory (${store.memory(service).size})", "Switch account", "Add account")
         if (account != null) options.add("Manage ${account.name}")
         options.add("Reload")
         if (service.google) options.add("Open in browser")
         AlertDialog.Builder(this).setTitle(service.label)
             .setItems(options.toTypedArray()) { _, i ->
                 when (options[i]) {
+                    "Continue here" -> continueHere(service)
+                    "Save a reply" -> saveReply(service, tile)
+                    "Brain" -> showBrain(service)
                     "Switch account" -> switchAccount(service, tile)
                     "Add account" -> addAccount(service)
                     "Reload" -> tile.web?.reload()
                     "Open in browser" -> openOutside(service)
-                    else -> account?.let { manage(it) }
+                    else -> if (options[i].startsWith("Memory")) showMemory(service) else account?.let { manage(it) }
                 }
             }.show()
     }
@@ -410,7 +423,10 @@ class MainActivity : Activity() {
             val tile = tiles.getOrPut(service) { Tile(this, service) }
             tile.setAccount(store.activeAccount(service))
             tile.fill(text) { ok ->
-                if (ok) filled.add(service) else missed.add(service)
+                if (ok) {
+                    filled.add(service)
+                    store.addMemory(service, MemoryKind.PROMPT, text, store.activeAccount(service)?.name ?: "")
+                } else missed.add(service)
                 if (--left == 0) {
                     toast(
                         when {
@@ -471,6 +487,10 @@ class MainActivity : Activity() {
             val mine = store.accountsOf(service)
             val active = store.activeAccount(service)
             section("${service.label} · ${mine.size} account${if (mine.size == 1) "" else "s"}")
+            val brainRow = row()
+            brainRow.addView(pill("Brain", false) { showBrain(service) }, lp(0, WRAP, 1f).apply { marginEnd = dp(8) })
+            brainRow.addView(pill("Memory (${store.memory(service).size})", false) { showMemory(service) }, lp(0, WRAP, 1f))
+            addView(brainRow, lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
             if (mine.isEmpty()) {
                 val card = card()
                 card.addView(agentIconView(service, 44))
@@ -620,12 +640,264 @@ class MainActivity : Activity() {
             "Your passwords" to "You type them into the real sites. Agentic does not read or store them.",
             "Gemini and Flow" to "Google may refuse to sign in here. Use the arrow button to open the site in your browser.",
             "Sending" to "Agentic fills the chat boxes. You tap send. Some sites limit scripts or multiple accounts, so check their terms.",
+            "Brain and memory" to "Stored only on this phone, separate for each agent and shared by all its accounts. Memory holds prompts filled from Agentic and replies you choose to save. Export or delete it from the agent's Memory screen.",
+            "Continue here" to "Fills a new account's chat with the agent's instructions, a short summary of memory and where you stopped. You review it and tap send.",
         ).forEach { (title, detail) ->
             val card = card()
             val words = column().apply { setPadding(0, 0, dp(4), 0) }
             words.addView(label(title, 15f, bold = true))
             words.addView(label(detail, 13f, Palette.muted))
             card.addView(words, lp(0, WRAP, 1f))
+        }
+    }
+
+    // ---------- Brain and memory ----------
+
+    private fun showSubScreen(name: String, view: View) {
+        promptBox?.let { draft = it.text.toString() }
+        promptBox = null
+        subScreen = name
+        iconFrames.clear()
+        recipientLabel = null
+        accordion = null
+        tiles.values.forEach { detach(it) }
+        content.removeAllViews()
+        content.addView(view, ViewGroup.LayoutParams(MATCH, MATCH))
+        drawNav()
+    }
+
+    private fun subHeader(service: Service, title: String, subtitle: String): View {
+        val top = row().apply { setPadding(dp(12), dp(12), dp(16), dp(8)) }
+        top.addView(iconButton(R.drawable.ic_close, "Back to agents", 38) { show(0) }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
+        })
+        top.addView(agentIconView(service, 40).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8)
+        })
+        val words = column().apply { setPadding(dp(10), 0, 0, 0) }
+        words.addView(label(title, 20f, bold = true))
+        words.addView(label(subtitle, 12f, Palette.muted))
+        top.addView(words, lp(0, WRAP, 1f))
+        return top
+    }
+
+    private fun field(hint: String, value: String, lines: Int = 1): EditText =
+        EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            textSize = 15f
+            setTextColor(Palette.text)
+            setHintTextColor(Palette.muted)
+            background = shape(Palette.surface, 16, Palette.line)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            if (lines > 1) {
+                minLines = lines
+                gravity = Gravity.TOP or Gravity.START
+            } else {
+                maxLines = 1
+            }
+        }
+
+    private fun showBrain(service: Service) {
+        val brain = store.brain(service)
+        val body = column().apply {
+            setPadding(dp(16), dp(4), dp(16), dp(24))
+            clipToPadding = false
+        }
+        fun caption(text: String) = label(text.uppercase(), 11f, Palette.muted, true).apply {
+            letterSpacing = 0.1f
+            setPadding(dp(4), dp(14), 0, dp(6))
+        }
+        body.addView(label("Shared by every ${service.label} account. Stored only on this phone.", 13f, Palette.muted))
+        body.addView(caption("Name"))
+        val nameBox = field(service.label, brain.name)
+        body.addView(nameBox, lp(MATCH, WRAP))
+        body.addView(caption("Role"))
+        val roleBox = field("e.g. Research assistant for my videos", brain.role, 2)
+        body.addView(roleBox, lp(MATCH, WRAP))
+        body.addView(caption("Instructions"))
+        val instructionsBox = field("How should this agent work? Tone, rules, what to remember…", brain.instructions, 7)
+        body.addView(instructionsBox, lp(MATCH, WRAP))
+        body.addView(pill("Save brain", true) {
+            store.saveBrain(
+                service,
+                Brain(
+                    nameBox.text.toString().trim().ifBlank { service.label },
+                    roleBox.text.toString().trim(),
+                    instructionsBox.text.toString().trim(),
+                )
+            )
+            tiles[service]?.refreshHeader()
+            toast("${service.label} brain saved")
+        }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(18) })
+        body.addView(pill("Continue here in ${store.activeAccount(service)?.name ?: service.label}", false) {
+            store.saveBrain(
+                service,
+                Brain(
+                    nameBox.text.toString().trim().ifBlank { service.label },
+                    roleBox.text.toString().trim(),
+                    instructionsBox.text.toString().trim(),
+                )
+            )
+            continueHere(service)
+        }, lp(MATCH, WRAP).apply { topMargin = dp(10) })
+        body.addView(pill("Memory (${store.memory(service).size})", false) { showMemory(service) },
+            lp(MATCH, WRAP).apply { topMargin = dp(10) })
+
+        val page = column()
+        page.addView(subHeader(service, "${service.label} brain", agentDisplayName(service)))
+        page.addView(ScrollView(this).apply { addView(body) }, lp(MATCH, 0, 1f))
+        showSubScreen("brain:${service.name}", page)
+    }
+
+    private fun showMemory(service: Service) {
+        val entries = store.memory(service)
+        val body = column().apply {
+            setPadding(dp(16), dp(4), dp(16), dp(24))
+            clipToPadding = false
+        }
+        val actions = row()
+        actions.addView(pill("Export", true) { exportMemory(service) }, lp(0, WRAP, 1f).apply { marginEnd = dp(8) })
+        actions.addView(pill("Copy all", false) {
+            copy(store.exportText(service))
+            toast("Memory copied")
+        }, lp(0, WRAP, 1f))
+        body.addView(actions, lp(MATCH, WRAP))
+        body.addView(pill("+  Save a reply or note", false) {
+            askLong("Save for ${service.label}", "") { text ->
+                store.addMemory(service, MemoryKind.REPLY, text, store.activeAccount(service)?.name ?: "")
+                showMemory(service)
+            }
+        }, lp(MATCH, WRAP).apply { topMargin = dp(10); bottomMargin = dp(6) })
+
+        if (entries.isEmpty()) {
+            val card = column().apply {
+                background = shape(Palette.surface, 22, Palette.line)
+                setPadding(dp(20), dp(20), dp(20), dp(20))
+                lift(2)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            card.addView(label("Nothing remembered yet", 16f, bold = true))
+            card.addView(label("Prompts you fill from Agentic are saved here. Select a reply in the chat and use Save a reply, or add one above.", 13f, Palette.muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            body.addView(card, lp(MATCH, WRAP).apply { topMargin = dp(10) })
+        }
+        val dateFormat = java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.UK)
+        entries.forEach { entry ->
+            val card = column().apply {
+                background = shape(Palette.surface, 22, Palette.line)
+                setPadding(dp(16), dp(12), dp(12), dp(12))
+                lift(2)
+            }
+            val head = row()
+            head.addView(label(
+                if (entry.kind == MemoryKind.PROMPT) "Prompt" else "Saved reply",
+                11f, Palette.accent, true
+            ).apply {
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                background = shape(Palette.tint, 12)
+            })
+            head.addView(label(
+                dateFormat.format(java.util.Date(entry.createdAt)) +
+                    if (entry.accountName.isNotBlank()) " · ${entry.accountName}" else "",
+                11f, Palette.muted
+            ).apply { setPadding(dp(8), 0, 0, 0) }, lp(0, WRAP, 1f))
+            head.addView(iconButton(R.drawable.ic_close, "Delete memory", 30) {
+                confirm("Delete this memory?") {
+                    store.deleteMemory(service, entry.id)
+                    showMemory(service)
+                }
+            })
+            card.addView(head, lp(MATCH, WRAP))
+            card.addView(label(entry.text, 14f).apply {
+                maxLines = 8
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(8), dp(4), 0)
+                setOnClickListener {
+                    askLong("Edit memory", entry.text) { text ->
+                        store.updateMemory(service, entry.copy(text = text))
+                        showMemory(service)
+                    }
+                }
+            }, lp(MATCH, WRAP))
+            card.addView(label("Tap text to edit", 11f, Palette.muted).apply { setPadding(0, dp(6), 0, 0) })
+            body.addView(card, lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        }
+        if (entries.isNotEmpty()) {
+            body.addView(pill("Delete all ${service.label} memory", false) {
+                confirm("Delete all ${entries.size} memories for ${service.label}? The brain stays.") {
+                    store.clearMemory(service)
+                    showMemory(service)
+                }
+            }, lp(MATCH, WRAP).apply { topMargin = dp(6) })
+        }
+
+        val page = column()
+        page.addView(subHeader(service, "${service.label} memory", "${entries.size} saved · shared by all its accounts"))
+        page.addView(ScrollView(this).apply { addView(body) }, lp(MATCH, 0, 1f))
+        showSubScreen("memory:${service.name}", page)
+    }
+
+    private fun exportMemory(service: Service) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${service.label} brain and memory")
+            putExtra(Intent.EXTRA_TEXT, store.exportText(service))
+        }
+        try {
+            startActivity(Intent.createChooser(intent, "Export ${service.label} memory"))
+        } catch (_: ActivityNotFoundException) {
+            copy(store.exportText(service))
+            toast("No app to share to. Memory copied instead.")
+        }
+    }
+
+    /** Save a reply the user chooses: their selected text, reviewed before saving. */
+    private fun saveReply(service: Service, tile: Tile) {
+        tile.selectedText { selected ->
+            askLong("Save reply for ${service.label}", selected) { text ->
+                store.addMemory(service, MemoryKind.REPLY, text, store.activeAccount(service)?.name ?: "")
+                toast("Reply saved to ${service.label} memory")
+            }
+        }
+    }
+
+    /**
+     * Fill the active account's chat with the brain, a short memory summary
+     * and where we stopped. The user reviews it and taps send. Never auto-sent,
+     * and this text is not itself recorded as a memory prompt.
+     */
+    private fun continueHere(service: Service) {
+        val account = store.activeAccount(service)
+        if (account == null) {
+            toast("Add a ${service.label} account first")
+            addAccount(service)
+            return
+        }
+        if (!store.hasBrainOrMemory(service)) {
+            AlertDialog.Builder(this)
+                .setTitle("Nothing to continue with yet")
+                .setMessage("Set ${service.label}'s brain first, or save a reply to its memory.")
+                .setPositiveButton("Open brain") { _, _ -> showBrain(service) }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        val text = store.continueText(service)
+        copy(text)
+        openService = service
+        store.openService = service
+        if (tab != 0 || subScreen != null) show(0)
+        val tile = tiles.getOrPut(service) { Tile(this, service) }
+        tile.setAccount(account)
+        tile.setOpen(true, animateChevron = false)
+        tile.fill(text) { ok ->
+            toast(
+                if (ok) "Filled ${account.name}. Review it, then tap send."
+                else "Could not fill ${account.name} yet. Continue text copied, so paste it in after signing in."
+            )
         }
     }
 
@@ -656,6 +928,19 @@ class MainActivity : Activity() {
 
     private fun ask(title: String, value: String, done: (String) -> Unit) {
         val input = EditText(this).apply { setText(value) }
+        val frame = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+        AlertDialog.Builder(this).setTitle(title).setView(frame)
+            .setPositiveButton("Save") { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun askLong(title: String, value: String, done: (String) -> Unit) {
+        val input = EditText(this).apply {
+            setText(value)
+            hint = "Paste or type here…"
+            minLines = 5
+            gravity = Gravity.TOP or Gravity.START
+        }
         val frame = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
         AlertDialog.Builder(this).setTitle(title).setView(frame)
             .setPositiveButton("Save") { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done) }
@@ -693,6 +978,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         val web = openService?.let { tiles[it]?.web }
         when {
+            subScreen != null -> show(0)
             tab == 0 && web != null && web.canGoBack() -> web.goBack()
             tab == 0 && openService != null -> openService?.let { toggleAgent(it) }
             tab != 0 -> show(0)

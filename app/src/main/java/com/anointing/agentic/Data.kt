@@ -29,6 +29,20 @@ enum class Service(val label: String, val url: String, val color: Int, val hosts
 data class Account(val id: String, val name: String, val service: Service, val inGrid: Boolean)
 data class SavedPrompt(val id: String, val text: String)
 
+/** An agent's brain: who it is and how it should work. Shared by all its accounts. */
+data class Brain(val name: String, val role: String, val instructions: String)
+
+enum class MemoryKind { PROMPT, REPLY }
+
+/** One remembered prompt (filled from Agentic) or reply the user chose to save. */
+data class MemoryEntry(
+    val id: String,
+    val kind: MemoryKind,
+    val text: String,
+    val createdAt: Long,
+    val accountName: String,
+)
+
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("agentic", Context.MODE_PRIVATE)
 
@@ -39,10 +53,14 @@ class Store(context: Context) {
     private val activeIds = mutableMapOf<Service, String>()
     /** Agents chosen to receive the shared prompt. */
     private val recipients = mutableSetOf<Service>()
+    private val brains = mutableMapOf<Service, Brain>()
+    private val memories = mutableMapOf<Service, MutableList<MemoryEntry>>()
 
     init {
         readAccounts()
         readPrompts()
+        readBrains()
+        readMemories()
         if (!prefs.contains("accounts")) {
             // First run, same seed as before. Gemini and Flow start as empty agents.
             listOf(Service.MUSE, Service.CHATGPT, Service.CLAUDE).forEach { service ->
@@ -167,6 +185,143 @@ class Store(context: Context) {
         save()
     }
 
+    // ---------- Brain and memory (on this phone, separate per agent) ----------
+
+    private fun readBrains() {
+        val root = JSONObject(prefs.getString("brains", "{}"))
+        Service.values().forEach { service ->
+            val item = root.optJSONObject(service.name) ?: return@forEach
+            brains[service] = Brain(
+                item.optString("name", service.label),
+                item.optString("role"),
+                item.optString("instructions"),
+            )
+        }
+    }
+
+    private fun readMemories() {
+        val root = JSONObject(prefs.getString("memories", "{}"))
+        Service.values().forEach { service ->
+            val array = root.optJSONArray(service.name) ?: return@forEach
+            val list = mutableListOf<MemoryEntry>()
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val kind = runCatching { MemoryKind.valueOf(item.optString("kind")) }.getOrNull() ?: continue
+                list.add(
+                    MemoryEntry(
+                        item.optString("id", UUID.randomUUID().toString()),
+                        kind,
+                        item.optString("text"),
+                        item.optLong("at"),
+                        item.optString("account"),
+                    )
+                )
+            }
+            memories[service] = list
+        }
+    }
+
+    fun brain(service: Service): Brain = brains[service] ?: Brain(service.label, "", "")
+
+    fun saveBrain(service: Service, brain: Brain) {
+        brains[service] = brain
+        save()
+    }
+
+    /** Newest first. */
+    fun memory(service: Service): List<MemoryEntry> = memories[service]?.toList() ?: emptyList()
+
+    fun addMemory(service: Service, kind: MemoryKind, text: String, accountName: String) {
+        val clean = text.trim().take(20000)
+        if (clean.isBlank()) return
+        val list = memories.getOrPut(service) { mutableListOf() }
+        // Filling the same prompt again should not pile up duplicates.
+        if (list.firstOrNull()?.let { it.kind == kind && it.text == clean } == true) return
+        list.add(0, MemoryEntry(UUID.randomUUID().toString(), kind, clean, System.currentTimeMillis(), accountName))
+        while (list.size > 500) list.removeAt(list.lastIndex)
+        save()
+    }
+
+    fun updateMemory(service: Service, entry: MemoryEntry) {
+        val list = memories[service] ?: return
+        val i = list.indexOfFirst { it.id == entry.id }
+        if (i >= 0) list[i] = entry.copy(text = entry.text.trim().take(20000))
+        save()
+    }
+
+    fun deleteMemory(service: Service, id: String) {
+        memories[service]?.removeAll { it.id == id }
+        save()
+    }
+
+    fun clearMemory(service: Service) {
+        memories.remove(service)
+        save()
+    }
+
+    fun hasBrainOrMemory(service: Service): Boolean {
+        val brain = brain(service)
+        return brain.role.isNotBlank() || brain.instructions.isNotBlank() || memory(service).isNotEmpty()
+    }
+
+    private fun shorten(text: String, limit: Int): String {
+        val flat = text.trim()
+        return if (flat.length <= limit) flat else flat.take(limit).trimEnd() + "…"
+    }
+
+    /**
+     * The "Continue here" text: brain instructions, a short summary of memory
+     * (the most recent prompts and saved replies, shortened), and where we
+     * stopped. It is filled into the chat for the user to review and send.
+     */
+    fun continueText(service: Service): String {
+        val brain = brain(service)
+        val entries = memory(service)
+        val prompts = entries.filter { it.kind == MemoryKind.PROMPT }.take(5)
+        val replies = entries.filter { it.kind == MemoryKind.REPLY }.take(3)
+        val latest = entries.firstOrNull()
+        val out = StringBuilder()
+        out.append("Continue as ").append(brain.name.ifBlank { service.label }).append(".")
+        if (brain.role.isNotBlank()) out.append("\nRole: ").append(brain.role.trim())
+        if (brain.instructions.isNotBlank()) {
+            out.append("\n\nInstructions:\n").append(shorten(brain.instructions, 2000))
+        }
+        if (prompts.isNotEmpty() || replies.isNotEmpty()) {
+            out.append("\n\nShort summary of what we have done so far:")
+            prompts.reversed().forEach { out.append("\n- I asked: ").append(shorten(it.text, 280)) }
+            replies.reversed().forEach { out.append("\n- You replied: ").append(shorten(it.text, 280)) }
+        }
+        if (latest != null) {
+            out.append("\n\nWhere we stopped: ")
+            out.append(if (latest.kind == MemoryKind.PROMPT) "my last prompt was: " else "your last saved reply was: ")
+            out.append(shorten(latest.text, 500))
+        }
+        out.append("\n\nPlease continue from there.")
+        return out.toString().take(6000)
+    }
+
+    /** Full brain + memory as plain text, for export/share. */
+    fun exportText(service: Service): String {
+        val brain = brain(service)
+        val out = StringBuilder()
+        out.append(service.label).append(" brain and memory\n")
+        out.append("Name: ").append(brain.name).append("\n")
+        if (brain.role.isNotBlank()) out.append("Role: ").append(brain.role).append("\n")
+        if (brain.instructions.isNotBlank()) out.append("\nInstructions:\n").append(brain.instructions).append("\n")
+        out.append("\nMemory (oldest first):\n")
+        val entries = memory(service).reversed()
+        if (entries.isEmpty()) out.append("(nothing saved yet)\n")
+        entries.forEach { entry ->
+            val whenText = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.UK)
+                .format(java.util.Date(entry.createdAt))
+            out.append("\n[").append(whenText).append("] ")
+                .append(if (entry.kind == MemoryKind.PROMPT) "Prompt" else "Saved reply")
+            if (entry.accountName.isNotBlank()) out.append(" (").append(entry.accountName).append(")")
+            out.append("\n").append(entry.text).append("\n")
+        }
+        return out.toString()
+    }
+
     /** Profiles of deleted accounts that still need wiping. */
     var pendingWipe: Set<String>
         get() = prefs.getStringSet("wipe", emptySet())!!.toSet()
@@ -190,10 +345,34 @@ class Store(context: Context) {
                     .put("recipient", service in recipients)
             )
         }
+        val brainJson = JSONObject()
+        brains.forEach { (service, brain) ->
+            brainJson.put(
+                service.name,
+                JSONObject().put("name", brain.name).put("role", brain.role).put("instructions", brain.instructions)
+            )
+        }
+        val memoryJson = JSONObject()
+        memories.forEach { (service, list) ->
+            val array = JSONArray()
+            list.forEach { entry ->
+                array.put(
+                    JSONObject()
+                        .put("id", entry.id)
+                        .put("kind", entry.kind.name)
+                        .put("text", entry.text)
+                        .put("at", entry.createdAt)
+                        .put("account", entry.accountName)
+                )
+            }
+            memoryJson.put(service.name, array)
+        }
         prefs.edit()
             .putString("accounts", a.toString())
             .putString("prompts", p.toString())
             .putString("agents", agents.toString())
+            .putString("brains", brainJson.toString())
+            .putString("memories", memoryJson.toString())
             .apply()
     }
 }
