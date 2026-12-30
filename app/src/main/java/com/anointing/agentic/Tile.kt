@@ -475,7 +475,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
      * page and assigns it to the site's file input (clicking its attach
      * button first if the input is not in the page yet).
      */
-    fun attachFile(name: String, mime: String, base64: String, done: (Boolean) -> Unit, attempt: Int = 0) {
+    fun attachFile(name: String, mime: String, base64: String, attempt: Int = 0, done: (Boolean) -> Unit) {
         val view = web ?: return done(false)
         if (!service.owns(view.url?.let { Uri.parse(it).host })) return done(false)
         val script = """
@@ -510,7 +510,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             val result = raw?.trim('"') ?: ""
             when {
                 result == "ok" -> done(true)
-                attempt < 6 -> view.postDelayed({ attachFile(name, mime, base64, done, attempt + 1) }, 900)
+                attempt < 6 -> view.postDelayed({ attachFile(name, mime, base64, attempt + 1, done) }, 900)
                 else -> done(false)
             }
         }
