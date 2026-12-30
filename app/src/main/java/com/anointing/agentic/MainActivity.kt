@@ -29,9 +29,10 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var content: FrameLayout
     private lateinit var nav: LinearLayout
-    private val tiles = LinkedHashMap<String, Tile>()
+    private val tiles = LinkedHashMap<Service, Tile>()
+    private val iconFrames = mutableListOf<Pair<Service, FrameLayout>>()
     private var tab = 0
-    private var screens = 2
+    private var screens = 3
     private var expanded: String? = null
     private var draft = ""
     private var promptBox: EditText? = null
@@ -95,6 +96,7 @@ class MainActivity : Activity() {
         promptBox?.let { draft = it.text.toString() }
         promptBox = null
         tab = index
+        iconFrames.clear()
         tiles.values.forEach { detach(it) }
         content.removeAllViews()
         content.addView(
@@ -148,8 +150,10 @@ class MainActivity : Activity() {
             return page
         }
 
-        val inGrid = store.accounts.filter { it.inGrid }
-        val chosen = inGrid.take(screens)
+        val chosen = Service.values()
+            .filter { store.isRecipient(it) }
+            .mapNotNull { store.activeAccount(it) }
+            .take(screens)
         val open = expanded
 
         val top = row().apply { setPadding(dp(16), dp(10), dp(12), dp(8)) }
@@ -161,7 +165,7 @@ class MainActivity : Activity() {
         }, lp(dp(42), dp(42)))
         val titles = column().apply { setPadding(dp(10), 0, 0, 0) }
         titles.addView(label("Agentic", 20f, bold = true))
-        titles.addView(label("${chosen.size} live now", 12f, Palette.muted))
+        titles.addView(label("${chosen.size} agents live · tap an account name to switch", 12f, Palette.muted))
         top.addView(titles, lp(0, WRAP, 1f))
         if (open == null) {
             val segments = row().apply {
@@ -169,21 +173,21 @@ class MainActivity : Activity() {
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 lift(2)
             }
-            (1..4).forEach { n ->
+            (1..5).forEach { n ->
                 val on = n == screens
                 segments.addView(label("$n", 13f, if (on) Palette.surface else Palette.muted, true).apply {
                     gravity = Gravity.CENTER
                     contentDescription = "$n screens"
                     background = ripple(if (on) gradient(16) else shape(Palette.surface, 16))
                     setOnClickListener { screens = n; show(0) }
-                }, lp(dp(32), dp(32)))
+                }, lp(dp(30), dp(32)))
             }
             top.addView(segments)
         } else {
             top.addView(iconButton(R.drawable.ic_close, "Back to grid") { expanded = null; show(0) })
         }
         page.addView(top, lp(MATCH, WRAP))
-        if (open == null) page.addView(accountStrip(), lp(MATCH, WRAP))
+        if (open == null) page.addView(agentStrip(), lp(MATCH, WRAP))
 
         val visible = chosen.filter { expanded == null || it.id == expanded }
         val grid = column().apply {
@@ -192,7 +196,8 @@ class MainActivity : Activity() {
         }
         if (visible.isEmpty()) {
             grid.gravity = Gravity.CENTER
-            grid.addView(label("No accounts in the grid yet", 15f, Palette.muted))
+            grid.addView(label("No agents chosen yet", 15f, Palette.muted))
+            grid.addView(label("Tap an agent above, or add an account.", 13f, Palette.muted).apply { setPadding(0, dp(4), 0, 0) })
             grid.addView(pill("Choose accounts", true) { show(1) }, lp(WRAP, WRAP).apply { topMargin = dp(12) })
         } else {
             val rows = when (visible.size) {
@@ -204,7 +209,8 @@ class MainActivity : Activity() {
             rows.forEach { cells ->
                 val line = LinearLayout(this)
                 cells.forEach { account ->
-                    val tile = tiles.getOrPut(account.id) { Tile(this, account) }
+                    val tile = tiles.getOrPut(account.service) { Tile(this, account) }
+                    if (tile.account.id != account.id) tile.switchTo(account) else tile.refreshHeader()
                     tile.setCompact(expanded == null && visible.size >= 3 && cells.size > 1)
                     line.addView(tile, lp(0, MATCH, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
                 }
@@ -216,31 +222,74 @@ class MainActivity : Activity() {
         return page
     }
 
-    /** Every account as a chip; tap to put it in the grid or take it out. */
-    private fun accountStrip(): View {
+    /** Every agent as a chip: tap to include it, long-press to switch its account. */
+    private fun agentStrip(): View {
         val strip = row().apply { setPadding(dp(14), dp(2), dp(14), dp(8)) }
-        store.accounts.forEach { account ->
-            val on = account.inGrid
+        Service.values().forEach { service ->
+            val active = store.activeAccount(service)
+            val on = store.isRecipient(service) && active != null
             val chip = row().apply {
                 background = ripple(shape(if (on) Palette.tint else Palette.surface, 18, if (on) Palette.accent else Palette.line))
                 setPadding(dp(5), dp(4), dp(12), dp(4))
+                contentDescription = "${service.label}, ${active?.name ?: "no account"}"
                 setOnClickListener {
-                    store.update(account.copy(inGrid = !on))
-                    if (on) dropTile(account.id)
-                    else if (store.accounts.count { it.inGrid } > screens) toast("Choose more screens to see it")
-                    show(0)
+                    if (active == null) addAccount(service)
+                    else {
+                        store.setRecipient(service, !on)
+                        if (on && expanded == active.id) expanded = null
+                        show(0)
+                    }
+                }
+                setOnLongClickListener {
+                    if (active == null) addAccount(service) else switchAccount(service, tiles[service])
+                    true
                 }
             }
-            chip.addView(avatar(account.service, 24))
-            chip.addView(label(account.name, 12f, if (on) Palette.accent else Palette.muted, on).apply {
-                setPadding(dp(7), 0, 0, 0)
-            })
+            chip.addView(agentIconView(service, 24))
+            val words = column().apply { setPadding(dp(7), 0, 0, 0) }
+            words.addView(label(service.label, 12f, if (on) Palette.accent else Palette.text, true))
+            words.addView(label(active?.name ?: "Add account", 11f, Palette.muted))
+            chip.addView(words)
             strip.addView(chip, lp(WRAP, WRAP).apply { marginEnd = dp(7) })
         }
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(strip)
         }
+    }
+
+    fun agentIconView(service: Service, size: Int): FrameLayout {
+        val frame = agentIcon(service, size)
+        iconFrames.add(service to frame)
+        return frame
+    }
+
+    /** The site's own icon arrived from its WebView: cache it and refresh every place it shows. */
+    fun onFavicon(service: Service, icon: android.graphics.Bitmap) {
+        FaviconCache.save(this, service, icon)
+        iconFrames.filter { it.first == service }.forEach { refreshAgentIcon(it.second, service) }
+        tiles[service]?.refreshHeader()
+    }
+
+    /** Switch which account an agent is using, from its header or chip. */
+    fun switchAccount(service: Service, tile: Tile?) {
+        val mine = store.accountsOf(service)
+        if (mine.isEmpty()) return addAccount(service)
+        val active = store.activeAccount(service)
+        val names = mine.map { (if (it.id == active?.id) "● " else "○ ") + it.name }.toTypedArray() + "+ Add account"
+        AlertDialog.Builder(this).setTitle("${service.label} accounts")
+            .setItems(names) { _, i ->
+                if (i >= mine.size) {
+                    addAccount(service)
+                } else {
+                    val chosen = mine[i]
+                    store.setActive(chosen)
+                    store.setRecipient(service, true)
+                    tile?.switchTo(chosen)
+                    if (tab == 0 && tile == null) show(0) else if (tab != 0) show(tab)
+                    toast("${service.label} is now ${chosen.name}")
+                }
+            }.show()
     }
 
     private fun composer(): View {
@@ -302,9 +351,11 @@ class MainActivity : Activity() {
         (view.parent as? ViewGroup)?.removeView(view)
     }
 
-    private fun dropTile(id: String) {
-        tiles.remove(id)?.let { detach(it); it.destroy() }
-        if (expanded == id) expanded = null
+    private fun dropTile(service: Service) {
+        val tile = tiles.remove(service) ?: return
+        detach(tile)
+        tile.destroy()
+        if (expanded == tile.account.id) expanded = null
     }
 
     // ---------- Accounts ----------
@@ -338,64 +389,115 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun accountsScreen() = list("Accounts", "${store.accounts.size} saved, each with its own login") {
-        addView(pill("+  Add account", true) { addAccount() }.lift(4), lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+    private fun accountsScreen() = list("Accounts", "Each agent holds its own accounts, each with its own login") {
+        addView(pill("+  Add account", true) { addAccount(null) }.lift(4), lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
         Service.values().forEach { service ->
-            val mine = store.accounts.filter { it.service == service }
-            if (mine.isEmpty()) return@forEach
-            section(service.label)
+            val mine = store.accountsOf(service)
+            val active = store.activeAccount(service)
+            section("${service.label} · ${mine.size} account${if (mine.size == 1) "" else "s"}")
+            if (mine.isEmpty()) {
+                val card = card()
+                card.addView(agentIconView(service, 44))
+                val words = column().apply { setPadding(dp(12), 0, dp(6), 0) }
+                words.addView(label("No ${service.label} account yet", 15f, bold = true))
+                words.addView(label("Add one and sign in on the real site.", 12f, Palette.muted))
+                card.addView(words, lp(0, WRAP, 1f))
+                card.addView(pill("Add", true) { addAccount(service) })
+            }
             mine.forEach { account ->
                 val card = card()
-                card.addView(avatar(service, 44))
+                card.addView(agentIconView(service, 44))
                 val names = column().apply { setPadding(dp(12), 0, dp(6), 0) }
                 names.addView(label(account.name, 16f, bold = true))
-                names.addView(label("Tap to manage", 12f, Palette.muted))
+                names.addView(
+                    label(
+                        if (account.id == active?.id) "Active account · tap to manage" else "Tap to manage",
+                        12f, Palette.muted
+                    )
+                )
                 names.setOnClickListener { manage(account) }
                 card.addView(names, lp(0, WRAP, 1f))
-                card.addView(android.widget.Switch(this@MainActivity).apply {
-                    contentDescription = "Show ${account.name} in grid"
-                    isChecked = account.inGrid
-                    setOnCheckedChangeListener { _, on ->
-                        store.update(account.copy(inGrid = on))
-                        if (!on) dropTile(account.id)
-                    }
-                })
+                if (account.id == active?.id) {
+                    card.addView(label("Active", 12f, Palette.accent, true).apply {
+                        setPadding(dp(10), dp(6), dp(10), dp(6))
+                        background = shape(Palette.tint, 16)
+                    })
+                } else {
+                    card.addView(pill("Use", false) {
+                        store.setActive(account)
+                        store.setRecipient(service, true)
+                        tiles[service]?.switchTo(account)
+                        show(1)
+                    })
+                }
+            }
+            if (mine.isNotEmpty()) {
+                addView(pill("+  Add ${service.label} account", false) { addAccount(service) },
+                    lp(MATCH, WRAP).apply { bottomMargin = dp(6) })
             }
         }
     }
 
-    private fun addAccount() {
-        val services = Service.values()
-        AlertDialog.Builder(this).setTitle("Add account")
-            .setItems(services.map { it.label }.toTypedArray()) { _, i ->
-                val service = services[i]
-                val number = store.accounts.count { it.service == service } + 1
-                store.add("${service.label} $number", service, true)
-                show(1)
-            }.show()
+    private fun addAccount(service: Service?) {
+        if (service == null) {
+            val services = Service.values()
+            AlertDialog.Builder(this).setTitle("Add account for which agent?")
+                .setItems(services.map { it.label }.toTypedArray()) { _, i -> addAccount(services[i]) }
+                .show()
+            return
+        }
+        ask("New ${service.label} account", store.nextAccountName(service)) { name ->
+            val account = store.add(name, service, makeActive = true)
+            tiles[service]?.switchTo(account)
+            toast("$name added. Sign in on the ${service.label} site.")
+            show(if (tab == 1) 1 else 0)
+        }
     }
 
     private fun manage(account: Account) {
+        val isActive = store.activeAccount(account.service)?.id == account.id
+        val options = mutableListOf<String>()
+        if (!isActive) options.add("Make active")
+        options.addAll(listOf("Rename", "Sign out and clear data", "Delete"))
         AlertDialog.Builder(this).setTitle(account.name)
-            .setItems(arrayOf("Rename", "Sign out and clear data", "Delete")) { _, i ->
-                when (i) {
-                    0 -> ask("Rename", account.name) { store.update(account.copy(name = it)); dropTile(account.id); show(1) }
-                    1 -> confirm("Clear all data for ${account.name}?") { clear(account.id); toast("Cleared") }
+            .setItems(options.toTypedArray()) { _, i ->
+                when (options[i]) {
+                    "Make active" -> {
+                        store.setActive(account)
+                        store.setRecipient(account.service, true)
+                        tiles[account.service]?.switchTo(account)
+                        show(1)
+                    }
+                    "Rename" -> ask("Rename", account.name) { name ->
+                        store.update(account.copy(name = name))
+                        tiles[account.service]?.let { tile ->
+                            if (tile.account.id == account.id) tile.switchTo(account.copy(name = name))
+                        }
+                        show(1)
+                    }
+                    "Sign out and clear data" -> confirm("Clear all data for ${account.name}?") {
+                        clear(account)
+                        toast("Cleared ${account.name}")
+                        show(1)
+                    }
                     else -> confirm("Delete ${account.name} and its login?") {
-                        clear(account.id)
-                        store.accounts.removeAll { it.id == account.id }
+                        clear(account)
+                        store.remove(account)
                         store.pendingWipe = store.pendingWipe + account.id
-                        store.save()
+                        // Point the live tile at the fallback account, if one remains.
+                        val next = store.activeAccount(account.service)
+                        val tile = tiles[account.service]
+                        if (tile != null && next != null) tile.switchTo(next)
                         show(1)
                     }
                 }
             }.show()
     }
 
-    private fun clear(id: String) {
-        dropTile(id)
+    private fun clear(account: Account) {
+        if (tiles[account.service]?.account?.id == account.id) dropTile(account.service)
         if (!profilesSupported) return
-        ProfileStore.getInstance().getProfile(id)?.let {
+        ProfileStore.getInstance().getProfile(account.id)?.let {
             it.cookieManager.removeAllCookies(null)
             it.cookieManager.flush()
             it.webStorage.deleteAllData()
@@ -438,7 +540,8 @@ class MainActivity : Activity() {
 
     private fun settingsScreen() = list("Settings", "Version " + packageManager.getPackageInfo(packageName, 0).versionName) {
         listOf(
-            "Separate logins" to if (profilesSupported) "Supported on this phone" else "Update Android System WebView",
+            "Separate logins" to if (profilesSupported) "Supported on this phone. Each account keeps its own profile; switching accounts never changes an account id." else "Update Android System WebView",
+            "Agent icons" to "Each agent shows its site's own icon once the site loads, cached on this phone. Until then you see its letter.",
             "Your passwords" to "You type them into the real sites. Agentic does not read or store them.",
             "Gemini and Flow" to "Google may refuse to sign in here. Use the arrow button to open the site in your browser.",
             "Sending" to "Agentic fills the chat boxes. You tap send. Some sites limit scripts or multiple accounts, so check their terms.",
@@ -513,7 +616,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        val web = expanded?.let { tiles[it]?.web }
+        val web = expanded?.let { id -> tiles.values.firstOrNull { it.account.id == id }?.web }
         when {
             tab == 0 && web != null && web.canGoBack() -> web.goBack()
             tab == 0 && expanded != null -> { expanded = null; show(0) }

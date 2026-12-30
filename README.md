@@ -1,6 +1,6 @@
 # Agentic
 
-An Android app that shows several AI chat accounts (Muse, ChatGPT, Claude, Gemini, Flow) in a grid, with one prompt box.
+An Android app for five AI agents (Muse, ChatGPT, Claude, Gemini, Flow). Each agent holds many accounts, each with its own login, and one prompt box fills the chats you choose.
 
 ## Install
 1. Wait for the **Build APK** run in the Actions tab to finish.
@@ -10,7 +10,8 @@ An Android app that shows several AI chat accounts (Muse, ChatGPT, Claude, Gemin
 Needs Android 8+ and an up-to-date Android System WebView.
 
 ## Notes
-- Each account has its own WebView profile, so logins stay separate.
+- Each agent holds many accounts. Each account has its own WebView profile, so logins stay separate, and switching accounts never changes an account id.
+- Each agent shows its site's own icon once the site loads, cached on the phone, with a letter until then.
 - The prompt box fills chats. You tap send.
 - Gemini and Flow may refuse sign-in inside the app. The arrow button opens them in your browser.
 - Scripted filling and multiple accounts may break a site's terms. Check them and use your own accounts.

@@ -97,3 +97,61 @@ fun View.margins(l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0): View {
     (layoutParams as? LinearLayout.LayoutParams)?.setMargins(context.dp(l), context.dp(t), context.dp(r), context.dp(b))
     return this
 }
+
+/**
+ * Each site's own icon, as handed to us by its WebView (onReceivedIcon),
+ * cached as a PNG on the phone. No cookies or passwords are ever touched.
+ */
+object FaviconCache {
+    private fun file(context: Context, service: Service) =
+        java.io.File(java.io.File(context.filesDir, "favicons").apply { mkdirs() }, service.name + ".png")
+
+    fun load(context: Context, service: Service): android.graphics.Bitmap? {
+        val file = file(context, service)
+        if (!file.exists()) return null
+        return runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+    }
+
+    fun save(context: Context, service: Service, icon: android.graphics.Bitmap) {
+        runCatching {
+            java.io.FileOutputStream(file(context, service)).use {
+                icon.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+    }
+}
+
+/**
+ * Rounded square with the site's favicon, or its letter until one arrives.
+ * The ImageView is the frame's tag so it can be refreshed in place.
+ */
+fun Context.agentIcon(service: Service, size: Int): android.widget.FrameLayout {
+    val frame = android.widget.FrameLayout(this).apply {
+        background = shape(Palette.surface, size / 3, Palette.line)
+        clipToOutline = true
+        layoutParams = lp(dp(size), dp(size))
+    }
+    val letter = label(service.label.take(1), size / 2.4f, service.color, true).apply {
+        gravity = Gravity.CENTER
+        background = shape((service.color and 0x00FFFFFF) or 0x1F000000, size / 3)
+    }
+    val image = ImageView(this).apply {
+        val pad = dp(size / 6)
+        setPadding(pad, pad, pad, pad)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        contentDescription = service.label + " icon"
+    }
+    frame.addView(letter, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
+    frame.addView(image, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
+    frame.tag = image
+    refreshAgentIcon(frame, service)
+    return frame
+}
+
+fun Context.refreshAgentIcon(frame: android.widget.FrameLayout, service: Service) {
+    val image = frame.tag as? ImageView ?: return
+    val bitmap = FaviconCache.load(this, service)
+    image.setImageBitmap(bitmap)
+    image.visibility = if (bitmap == null) View.GONE else View.VISIBLE
+    (frame.getChildAt(0) as? View)?.visibility = if (bitmap == null) View.VISIBLE else View.GONE
+}
