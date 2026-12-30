@@ -262,6 +262,17 @@ class MainActivity : Activity() {
         val modeRow = row().apply {
             layoutParams = lp(WRAP, WRAP).apply { topMargin = dp(6) }
         }
+        modeRow.addView(label("G  Google", 11f, Palette.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            background = ripple(shape(Palette.surface, 14, Palette.accent))
+            contentDescription = "Google sign-in and OAuth for the active account"
+            layoutParams = lp(WRAP, WRAP).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                val account = store.activeAccount(agent)
+                if (account == null) addAccount(agent) else googleSignInSheet(agent, account)
+            }
+        })
         modeRow.addView(label("Check", 11f, Palette.accent, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(11), dp(7), dp(11), dp(7))
