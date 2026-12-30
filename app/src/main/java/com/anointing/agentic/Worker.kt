@@ -11,10 +11,14 @@ package com.anointing.agentic
  */
 enum class WorkerState { QUEUED, FILLING, FILLED, SENDING, SENT, FAILED, CANCELLED }
 
+/** A file/image the user picked, attached to each target chat before filling. */
+class WorkerAttachment(val name: String, val mime: String, val base64: String)
+
 class WorkerJob(
     val prompt: String,
     val targets: List<Account>,
     val send: Boolean,
+    val attachment: WorkerAttachment? = null,
 ) {
     val states = LinkedHashMap<String, WorkerState>().apply {
         targets.forEach { put(it.id, WorkerState.QUEUED) }
@@ -47,9 +51,9 @@ class AgentWorker(private val host: MainActivity) {
     var job: WorkerJob? = null
         private set
 
-    fun start(prompt: String, targets: List<Account>, send: Boolean) {
+    fun start(prompt: String, targets: List<Account>, send: Boolean, attachment: WorkerAttachment? = null) {
         cancel(silent = true)
-        val newJob = WorkerJob(prompt, targets, send)
+        val newJob = WorkerJob(prompt, targets, send, attachment)
         job = newJob
         newJob.log.add("Job started · ${targets.size} account(s) · ${if (send) "fill + send" else "fill only"}")
         host.onWorkerChanged()
@@ -60,7 +64,7 @@ class AgentWorker(private val host: MainActivity) {
         val current = job ?: return
         val failed = current.failed()
         if (failed.isEmpty() || current.running) return
-        start(current.prompt, failed, current.send)
+        start(current.prompt, failed, current.send, current.attachment)
     }
 
     fun cancel(silent: Boolean = false) {
@@ -99,6 +103,27 @@ class AgentWorker(private val host: MainActivity) {
                 if (withBrain != job.prompt) " with brain packet…" else "…"
         )
         host.onWorkerChanged()
+        val attachment = job.attachment
+        if (attachment != null) {
+            job.log.add("${account.name}: attaching ${attachment.name}…")
+            host.onWorkerChanged()
+            tile.attachFile(attachment.name, attachment.mime, attachment.base64) { attached ->
+                if (job.cancelled) return@attachFile
+                job.log.add(
+                    if (attached) "${account.name}: attached ${attachment.name}"
+                    else "${account.name}: could not attach ${attachment.name} — attach it manually"
+                )
+                host.onWorkerChanged()
+                fillTarget(job, index, account, tile, withBrain)
+            }
+        } else {
+            fillTarget(job, index, account, tile, withBrain)
+        }
+    }
+
+    private fun fillTarget(
+        job: WorkerJob, index: Int, account: Account, tile: Tile, withBrain: String,
+    ) {
         tile.fill(withBrain) { filled ->
             if (job.cancelled) return@fill
             if (!filled) {

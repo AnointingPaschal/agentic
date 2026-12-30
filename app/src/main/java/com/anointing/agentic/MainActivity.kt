@@ -6,7 +6,12 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
+import android.util.Base64
+import android.view.inputmethod.InputMethodManager
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
@@ -50,6 +55,9 @@ class MainActivity : Activity() {
     private val closedAccountIds = mutableSetOf<String>()
     private val proxyTunnel = OracleProxyTunnel()
     private var proxyLabel: android.widget.TextView? = null
+    private var attachmentUri: Uri? = null
+    private var attachmentName: String = ""
+    private var attachmentMime: String = "application/octet-stream"
 
     private val tabs = listOf(
         "Agents" to R.drawable.ic_grid,
@@ -168,7 +176,10 @@ class MainActivity : Activity() {
             val tile = tileForAccount(fullscreenAccount)
             tile.setFocused(true)
             tile.setFullscreen(true)
-            page.addView(tile, lp(MATCH, MATCH))
+            page.addView(tile, lp(MATCH, 0, 1f))
+            page.addView(composer(), lp(MATCH, WRAP).apply {
+                setMargins(dp(12), dp(6), dp(12), dp(10))
+            })
             return page
         }
         fullscreenAccountId = null
@@ -383,6 +394,7 @@ class MainActivity : Activity() {
         store.openService = account.service
         store.setActive(account)
         closedAccountIds.remove(account.id)
+        if (fullscreenAccountId != null) fullscreenAccountId = account.id
         show(0)
     }
 
@@ -592,6 +604,27 @@ class MainActivity : Activity() {
         })
         wrap.addView(workerStrip, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
 
+        if (attachmentUri != null) {
+            val chip = row().apply {
+                background = shape(Palette.tint, 14, Palette.accent)
+                setPadding(dp(12), dp(7), dp(8), dp(7))
+            }
+            chip.addView(label("📎 $attachmentName", 12f, Palette.text, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, lp(0, WRAP, 1f))
+            chip.addView(label("✕", 13f, Palette.accent, true).apply {
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+                contentDescription = "Remove attachment"
+                setOnClickListener {
+                    attachmentUri = null
+                    attachmentName = ""
+                    show(0)
+                }
+            })
+            wrap.addView(chip, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+        }
+
         val bar = row().apply {
             background = shape(Palette.surface, 28, Palette.line)
             setPadding(dp(8), dp(5), dp(6), dp(5))
@@ -606,6 +639,24 @@ class MainActivity : Activity() {
             setTextColor(Palette.text)
             setHintTextColor(Palette.muted)
             setPadding(dp(10), dp(8), dp(8), dp(8))
+            // Tapping the prompt box opens the agent full screen to type.
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && fullscreenAccountId == null) {
+                    val agent = openService ?: Service.MUSE
+                    val account = store.activeAccount(agent)
+                    if (account != null && account.id !in closedAccountIds) {
+                        draft = text.toString()
+                        fullscreenAccountId = account.id
+                        show(0)
+                        promptBox?.let { newBox ->
+                            newBox.requestFocus()
+                            newBox.setSelection(newBox.text.length)
+                            (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                                .showSoftInput(newBox, InputMethodManager.SHOW_IMPLICIT)
+                        }
+                    }
+                }
+            }
         }
         promptBox = box
         bar.addView(iconButton(R.drawable.ic_bookmark, "Saved prompts", 40) { show(2) }.apply {
@@ -613,7 +664,19 @@ class MainActivity : Activity() {
             background = ripple(shape(Palette.tint, 20))
             (layoutParams as LinearLayout.LayoutParams).marginStart = 0
         })
+        bar.addView(iconButton(R.drawable.ic_attach, "Attach file or image", 40) {
+            attachSheet()
+        }.apply {
+            (this as ImageView).imageTintList = ColorStateList.valueOf(Palette.accent)
+            background = ripple(shape(Palette.tint, 20))
+        })
         bar.addView(box, lp(0, WRAP, 1f))
+        bar.addView(iconButton(R.drawable.ic_mic, "Voice prompt", 40) {
+            voicePrompt()
+        }.apply {
+            (this as ImageView).imageTintList = ColorStateList.valueOf(Palette.accent)
+            background = ripple(shape(Palette.tint, 20))
+        })
         bar.addView(iconButton(R.drawable.ic_send, "Run Worker on chosen agents", 44) {
             fillAll(box.text.toString())
         }.apply {
@@ -716,6 +779,8 @@ class MainActivity : Activity() {
         if (job.failed().isEmpty()) {
             draft = ""
             promptBox?.setText("")
+            attachmentUri = null
+            attachmentName = ""
         }
         toast(job.summary() + if (job.failed().isNotEmpty()) ". Prompt copied for the rest." else "")
     }
@@ -797,8 +862,74 @@ class MainActivity : Activity() {
             return
         }
         copy(text)
-        worker.start(text, targets, store.workerSend)
+        val attachment = readAttachment()
+        if (attachmentUri != null && attachment == null) return
+        worker.start(text, targets, store.workerSend, attachment)
         toast("Worker started · ${targets.size} account(s) · ${if (store.workerSend) "fill + send" else "fill only"}")
+    }
+
+    /** File picker: image or any file, attached to each target chat by the Worker. */
+    private fun attachSheet() {
+        showSheet { dialog ->
+            sheetHeader(null, "Attach to prompt", "The Worker attaches it to each chosen account's chat.")
+            sheetRow(null, "Image", "Photo or picture from your gallery", "›", false) {
+                dialog.dismiss()
+                pickAttachment("image/*")
+            }
+            sheetRow(null, "File", "Document or any other file", "›", false) {
+                dialog.dismiss()
+                pickAttachment("*/*")
+            }
+        }
+    }
+
+    private fun pickAttachment(type: String) {
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_GET_CONTENT).apply {
+                    this.type = type
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }, 3
+            )
+        } catch (_: ActivityNotFoundException) {
+            toast("No file picker found on this phone")
+        }
+    }
+
+    private fun readAttachment(): WorkerAttachment? {
+        val uri = attachmentUri ?: return null
+        return try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null) {
+                toast("Could not read $attachmentName")
+                null
+            } else if (bytes.size > 8 * 1024 * 1024) {
+                toast("$attachmentName is over 8 MB — pick a smaller file")
+                null
+            } else {
+                WorkerAttachment(
+                    attachmentName, attachmentMime,
+                    Base64.encodeToString(bytes, Base64.NO_WRAP)
+                )
+            }
+        } catch (_: Exception) {
+            toast("Could not read $attachmentName")
+            null
+        }
+    }
+
+    /** Voice prompt: speak, and the words land in the prompt box. */
+    private fun voicePrompt() {
+        try {
+            startActivityForResult(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt")
+                }, 4
+            )
+        } catch (_: ActivityNotFoundException) {
+            toast("No voice recognition on this phone")
+        }
     }
 
     private fun detach(view: View) {
@@ -1480,6 +1611,34 @@ class MainActivity : Activity() {
         if (requestCode == 1) {
             fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             fileCallback = null
+        }
+        if (requestCode == 3 && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) {
+                attachmentUri = uri
+                attachmentMime = contentResolver.getType(uri) ?: "application/octet-stream"
+                attachmentName = runCatching {
+                    contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+                    }
+                }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
+                toast("Attached $attachmentName")
+                show(0)
+            }
+        }
+        if (requestCode == 4 && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                val current = promptBox?.text?.toString()?.trim().orEmpty()
+                draft = if (current.isEmpty()) spoken else "$current $spoken"
+                show(0)
+                promptBox?.let { box ->
+                    box.requestFocus()
+                    box.setSelection(box.text.length)
+                }
+            }
         }
     }
 

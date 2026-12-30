@@ -470,6 +470,52 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         }
     }
 
+    /**
+     * Attach a file/image the user picked to this chat: builds a File in the
+     * page and assigns it to the site's file input (clicking its attach
+     * button first if the input is not in the page yet).
+     */
+    fun attachFile(name: String, mime: String, base64: String, done: (Boolean) -> Unit, attempt: Int = 0) {
+        val view = web ?: return done(false)
+        if (!service.owns(view.url?.let { Uri.parse(it).host })) return done(false)
+        val script = """
+            (function(name, mime, b64){
+              var inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+              if (!inputs.length) {
+                var btns = Array.from(document.querySelectorAll('button, [role="button"]'));
+                var attach = btns.filter(function(b){
+                  var label = ((b.getAttribute('aria-label')||'') + ' ' + (b.getAttribute('title')||'')).toLowerCase();
+                  return /attach|upload|add file|add image|add photo|paperclip/.test(label);
+                })[0];
+                if (attach) attach.click();
+                return 'no-input';
+              }
+              var input = inputs.filter(function(i){
+                var accept = (i.getAttribute('accept')||'').toLowerCase();
+                return !accept || accept.indexOf(mime.split('/')[0]) >= 0 || accept.indexOf('*') >= 0;
+              })[0] || inputs[0];
+              var binary = atob(b64);
+              var bytes = new Uint8Array(binary.length);
+              for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+              var file = new File([bytes], name, {type: mime});
+              var transfer = new DataTransfer();
+              transfer.items.add(file);
+              input.files = transfer.files;
+              input.dispatchEvent(new Event('input', {bubbles: true}));
+              input.dispatchEvent(new Event('change', {bubbles: true}));
+              return input.files && input.files.length ? 'ok' : 'failed';
+            })(${JSONObject.quote(name)}, ${JSONObject.quote(mime)}, ${JSONObject.quote(base64)})
+        """.trimIndent()
+        view.evaluateJavascript(script) { raw ->
+            val result = raw?.trim('"') ?: ""
+            when {
+                result == "ok" -> done(true)
+                attempt < 6 -> view.postDelayed({ attachFile(name, mime, base64, done, attempt + 1) }, 900)
+                else -> done(false)
+            }
+        }
+    }
+
     fun cancelPending() {
         pendingFill?.second?.invoke(false)
         pendingFill = null
