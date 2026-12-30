@@ -129,7 +129,18 @@ class Store(context: Context) {
 
     fun isRecipient(service: Service) = service in recipients
 
-    /** The agent whose bar is open in the accordion, remembered between visits. */
+    /** The focused agent (full-screen pane), or null for the grid. */
+    /** Worker mode: false = fill only (user taps send in each chat),
+     *  true = fill + send after the user taps the shared prompt button. */
+    var workerSend: Boolean
+        get() = prefs.getBoolean("workerSend", false)
+        set(value) { prefs.edit().putBoolean("workerSend", value).apply() }
+
+    /** Grid columns: 1 large vertical pane, or 2 side by side. */
+    var gridColumns: Int
+        get() = prefs.getInt("gridColumns", 2).coerceIn(1, 2)
+        set(value) { prefs.edit().putInt("gridColumns", value.coerceIn(1, 2)).apply() }
+
     var openService: Service?
         get() = runCatching { Service.valueOf(prefs.getString("openService", "") ?: "") }.getOrNull()
         set(value) { prefs.edit().putString("openService", value?.name ?: "").apply() }

@@ -2,6 +2,7 @@ package com.anointing.agentic
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -17,7 +18,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -34,9 +34,10 @@ class MainActivity : Activity() {
     private var tab = 0
     private var openService: Service? = null
     private var recipientLabel: android.widget.TextView? = null
-    private var accordion: LinearLayout? = null
+    private var workerLabel: android.widget.TextView? = null
     private var subScreen: String? = null
-    private var accordionHint: View? = null
+    private val worker by lazy { AgentWorker(this) }
+    private var workerSheetRefresh: (() -> Unit)? = null
     private var draft = ""
     private var promptBox: EditText? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -103,8 +104,7 @@ class MainActivity : Activity() {
         tab = index
         iconFrames.clear()
         recipientLabel = null
-        accordion = null
-        accordionHint = null
+        workerLabel = null
         tiles.values.forEach { detach(it) }
         content.removeAllViews()
         content.addView(
@@ -158,113 +158,97 @@ class MainActivity : Activity() {
             return page
         }
 
-        val top = row().apply { setPadding(dp(16), dp(10), dp(16), dp(8)) }
+        val focused = openService
+        val top = row().apply { setPadding(dp(16), dp(10), dp(12), dp(8)) }
         top.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_mark)
             background = shape(Palette.surface, 14, Palette.line)
             clipToOutline = true
             lift(3)
         }, lp(dp(42), dp(42)))
-        val titles = column().apply { setPadding(dp(10), 0, 0, 0) }
+        val titles = column().apply { setPadding(dp(10), 0, dp(8), 0) }
         titles.addView(label("Agentic", 20f, bold = true))
-        titles.addView(label("Tap an agent to open it. Choose who receives your prompt.", 12f, Palette.muted))
+        titles.addView(label(
+            if (focused != null) "${agentDisplayName(focused)} focused · tap ✕ for the grid"
+            else "Vertical grid · expand an agent to focus it",
+            12f, Palette.muted
+        ).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         top.addView(titles, lp(0, WRAP, 1f))
+        if (focused != null) {
+            top.addView(pill("Grid", false) { focusAgent(focused) })
+        } else {
+            // 1 large vertical pane, or 2 side by side.
+            val segments = row().apply {
+                background = shape(Palette.surface, 20, Palette.line)
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                lift(2)
+            }
+            listOf(1, 2).forEach { n ->
+                val on = n == store.gridColumns
+                segments.addView(label("$n", 13f, if (on) Palette.surface else Palette.muted, true).apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = "$n column${if (n == 1) "" else "s"}"
+                    background = ripple(if (on) gradient(16) else shape(Palette.surface, 16))
+                    setOnClickListener { store.gridColumns = n; show(0) }
+                }, lp(dp(34), dp(32)))
+            }
+            top.addView(segments)
+        }
         page.addView(top, lp(MATCH, WRAP))
 
-        // Accordion: five agent bars stacked vertically. The open one fills
-        // the free space; the others stay as bars. WebViews stay alive.
-        if (openService == null) {
-            openService = Service.values().firstOrNull { store.isRecipient(it) && store.activeAccount(it) != null }
-                ?: Service.MUSE
-        }
-        val stack = column().apply {
-            setPadding(dp(12), dp(2), dp(12), dp(2))
-            clipToPadding = false
-        }
-        accordion = stack
-        Service.values().forEach { service ->
+        fun tileFor(service: Service): Tile {
             val tile = tiles.getOrPut(service) { Tile(this, service) }
             tile.setAccount(store.activeAccount(service))
-            val open = service == openService
-            tile.setOpen(open, animateChevron = false)
-            if (!open) tile.hideBody()
-            if (store.isRecipient(service)) tile.ensureWeb()
-            stack.addView(tile, lp(MATCH, if (open) 0 else WRAP, if (open) 1f else 0f).apply {
-                setMargins(0, dp(4), 0, dp(4))
+            tile.setFocused(service == focused)
+            tile.ensureWeb()
+            return tile
+        }
+
+        if (focused != null) {
+            page.addView(tileFor(focused), lp(MATCH, 0, 1f).apply {
+                setMargins(dp(12), dp(2), dp(12), dp(2))
             })
+        } else {
+            // Vertical grid: tall agent panes side by side, rows scrolling down.
+            val columns = store.gridColumns
+            val grid = column().apply {
+                setPadding(dp(8), dp(2), dp(8), dp(8))
+                clipToPadding = false
+            }
+            Service.values().toList().chunked(columns).forEach { rowServices ->
+                val line = LinearLayout(this)
+                rowServices.forEach { service ->
+                    line.addView(tileFor(service), lp(0, dp(if (columns == 1) 560 else 470), 1f).apply {
+                        setMargins(dp(4), dp(4), dp(4), dp(4))
+                    })
+                }
+                if (rowServices.size < columns) {
+                    line.addView(View(this), lp(0, dp(470), 1f).apply {
+                        setMargins(dp(4), dp(4), dp(4), dp(4))
+                    })
+                }
+                grid.addView(line, lp(MATCH, WRAP))
+            }
+            page.addView(ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                addView(grid)
+            }, lp(MATCH, 0, 1f))
         }
-        val hint = column().apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-            visibility = if (openService == null) View.VISIBLE else View.GONE
-        }
-        hint.addView(label("Tap an agent above to open it", 15f, Palette.muted, true).apply { gravity = Gravity.CENTER })
-        hint.addView(label("Its chat opens here. The other agents stay as bars, and their chats stay alive.", 13f, Palette.muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
-        })
-        accordionHint = hint
-        stack.addView(hint, lp(MATCH, if (openService == null) 0 else WRAP, if (openService == null) 1f else 0f))
-        page.addView(stack, lp(MATCH, 0, 1f))
         page.addView(composer(), lp(MATCH, WRAP).apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         return page
     }
 
-    /** Tap a bar: open it downward, closing the previous one, with animation. */
-    fun toggleAgent(service: Service) {
-        val stack = accordion ?: run { openService = service; show(0); return }
-        val next = if (openService == service) null else service
-        val previous = openService
-        openService = next
-        store.openService = next
-        if (next != null) accordionHint?.visibility = View.GONE
-        // Make both bodies visible for the animation, then settle.
-        previous?.let { tiles[it]?.bodyVisibleForAnimation() }
-        next?.let { tiles[it]?.setOpen(true) }
-        if (previous != null && previous != next) tiles[previous]?.setOpen(false)
+    /** Expand one agent to a full vertical pane, or back to the grid. */
+    fun focusAgent(service: Service) {
+        openService = if (openService == service) null else service
+        store.openService = openService
+        show(0)
+    }
 
-        val startWeights = Service.values().map { svc ->
-            (tiles[svc]?.layoutParams as? LinearLayout.LayoutParams)?.weight ?: 0f
-        }
-        val endWeights = Service.values().map { if (it == next) 1f else 0f }
-        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 300
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener { animator ->
-                val t = animator.animatedValue as Float
-                Service.values().forEachIndexed { i, svc ->
-                    val tile = tiles[svc] ?: return@forEachIndexed
-                    val params = tile.layoutParams as LinearLayout.LayoutParams
-                    params.weight = startWeights[i] + (endWeights[i] - startWeights[i]) * t
-                    params.height = if (params.weight > 0.001f) 0 else WRAP
-                    tile.layoutParams = params
-                }
-                stack.requestLayout()
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    Service.values().forEach { svc ->
-                        val tile = tiles[svc] ?: return@forEach
-                        val params = tile.layoutParams as LinearLayout.LayoutParams
-                        val open = svc == openService
-                        params.weight = if (open) 1f else 0f
-                        params.height = if (open) 0 else WRAP
-                        tile.layoutParams = params
-                        tile.hideBody()
-                    }
-                    accordionHint?.let { hint ->
-                        val params = hint.layoutParams as LinearLayout.LayoutParams
-                        val showHint = openService == null
-                        params.weight = if (showHint) 1f else 0f
-                        params.height = if (showHint) 0 else WRAP
-                        hint.layoutParams = params
-                        hint.visibility = if (showHint) View.VISIBLE else View.GONE
-                    }
-                    stack.requestLayout()
-                }
-            })
-            start()
-        }
+    fun tileFor(service: Service): Tile {
+        val tile = tiles.getOrPut(service) { Tile(this, service) }
+        tile.setAccount(store.activeAccount(service))
+        return tile
     }
 
     fun isRecipient(service: Service) = store.isRecipient(service)
@@ -273,10 +257,7 @@ class MainActivity : Activity() {
 
     fun toggleRecipient(service: Service) {
         if (store.activeAccount(service) == null) {
-            toast("Add a ${service.label} account first")
-            openService = service
-            store.openService = service
-            show(0)
+            addAccount(service)
             return
         }
         val on = !store.isRecipient(service)
@@ -301,21 +282,28 @@ class MainActivity : Activity() {
             toast("Add an account first")
             return
         }
-        val checked = services.map { store.isRecipient(it) }.toBooleanArray()
-        AlertDialog.Builder(this).setTitle("Who receives the prompt?")
-            .setMultiChoiceItems(
-                services.map { "${agentDisplayName(it)} (${it.label}) · ${store.activeAccount(it)?.name}" }.toTypedArray(), checked
-            ) { _, i, on -> checked[i] = on }
-            .setPositiveButton("Done") { _, _ ->
-                services.forEachIndexed { i, service ->
-                    store.setRecipient(service, checked[i])
+        showSheet { dialog ->
+            sheetHeader(null, "Who receives the prompt?", "The Worker runs only on the agents you choose.")
+            services.forEach { service ->
+                val on = store.isRecipient(service)
+                sheetRow(
+                    service,
+                    agentDisplayName(service),
+                    "${service.label} · ${store.activeAccount(service)?.name}",
+                    if (on) "✓ Send" else "Send",
+                    on,
+                ) {
+                    store.setRecipient(service, !on)
                     tiles[service]?.refreshHeader()
-                    if (checked[i]) tiles[service]?.ensureWeb()
+                    if (!on) tiles[service]?.ensureWeb()
+                    updateRecipientLabel()
+                    dialog.dismiss()
+                    chooseRecipients()
                 }
-                updateRecipientLabel()
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            addView(pill("Done", true) { dialog.dismiss() }.lift(4),
+                lp(MATCH, WRAP).apply { topMargin = dp(14) })
+        }
     }
 
     fun agentIconView(service: Service, size: Int): FrameLayout {
@@ -331,61 +319,79 @@ class MainActivity : Activity() {
         tiles[service]?.refreshHeader()
     }
 
-    /** Switch which account an agent is using, from its header. It stays open. */
+    /** Switch which account an agent is using, from its header. */
     fun switchAccount(service: Service, tile: Tile?) {
         val mine = store.accountsOf(service)
         if (mine.isEmpty()) return addAccount(service)
         val active = store.activeAccount(service)
-        val names = mine.map { (if (it.id == active?.id) "● " else "○ ") + it.name }.toTypedArray() + "+ Add account"
-        AlertDialog.Builder(this).setTitle("${service.label} accounts")
-            .setItems(names) { _, i ->
-                if (i >= mine.size) {
-                    addAccount(service)
-                } else {
-                    val chosen = mine[i]
-                    store.setActive(chosen)
-                    store.setRecipient(service, true)
-                    tiles[service]?.setAccount(chosen)
-                    tiles[service]?.refreshHeader()
-                    updateRecipientLabel()
-                    if (tab != 0) show(tab)
-                    toast("${service.label} is now ${chosen.name}")
-                    if (store.hasBrainOrMemory(service)) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Continue here?")
-                            .setMessage("Fill ${chosen.name} with ${agentDisplayName(service)}'s instructions, a short summary of memory and where you stopped. You review it and tap send.")
-                            .setPositiveButton("Continue here") { _, _ -> continueHere(service) }
-                            .setNegativeButton("Not now", null)
-                            .show()
+        showSheet { dialog ->
+            sheetHeader(service, "${service.label} accounts", "Each account keeps its own login.")
+            mine.forEach { account ->
+                val isActive = account.id == active?.id
+                sheetRow(
+                    service,
+                    account.name,
+                    if (isActive) "Active account" else "Tap to switch",
+                    if (isActive) "● Active" else "○",
+                    isActive,
+                ) {
+                    dialog.dismiss()
+                    if (!isActive) {
+                        store.setActive(account)
+                        store.setRecipient(service, true)
+                        tiles[service]?.setAccount(account)
+                        tiles[service]?.refreshHeader()
+                        updateRecipientLabel()
+                        if (tab != 0) show(tab)
+                        toast("${service.label} is now ${account.name}")
+                        if (store.hasBrainOrMemory(service)) {
+                            showSheet { sheet ->
+                                sheetHeader(service, "Continue here?",
+                                    "Fill ${account.name} with ${agentDisplayName(service)}'s instructions, a short summary of memory and where you stopped. You review it and tap send.")
+                                addView(pill("Continue here", true) {
+                                    sheet.dismiss()
+                                    continueHere(service)
+                                }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(8) })
+                                addView(pill("Not now", false) { sheet.dismiss() },
+                                    lp(MATCH, WRAP).apply { topMargin = dp(10) })
+                            }
+                        }
                     }
                 }
-            }.show()
+            }
+            addView(pill("+  Add ${service.label} account", false) {
+                dialog.dismiss()
+                addAccount(service)
+            }, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        }
     }
 
     fun agentMenu(service: Service, tile: Tile) {
         val account = store.activeAccount(service)
-        val options = mutableListOf("Continue here", "Save a reply", "Brain", "Memory (${store.memory(service).size})", "Switch account", "Add account")
-        if (account != null) options.add("Manage ${account.name}")
-        options.add("Reload")
-        if (service.google) options.add("Open in browser")
-        AlertDialog.Builder(this).setTitle(service.label)
-            .setItems(options.toTypedArray()) { _, i ->
-                when (options[i]) {
-                    "Continue here" -> continueHere(service)
-                    "Save a reply" -> saveReply(service, tile)
-                    "Brain" -> showBrain(service)
-                    "Switch account" -> switchAccount(service, tile)
-                    "Add account" -> addAccount(service)
-                    "Reload" -> tile.web?.reload()
-                    "Open in browser" -> openOutside(service)
-                    else -> if (options[i].startsWith("Memory")) showMemory(service) else account?.let { manage(it) }
+        showSheet { dialog ->
+            sheetHeader(service, agentDisplayName(service),
+                "${service.label} · ${account?.name ?: "no account yet"}")
+            fun option(title: String, subtitle: String, action: () -> Unit) {
+                sheetRow(null, title, subtitle, "›", false) {
+                    dialog.dismiss()
+                    action()
                 }
-            }.show()
+            }
+            option("Continue here", "Instructions + memory summary into this chat") { continueHere(service) }
+            option("Save a reply", "Save selected text to ${service.label} memory") { saveReply(service, tile) }
+            option("Brain", "Name, role and instructions") { showBrain(service) }
+            option("Memory (${store.memory(service).size})", "View, edit, export or delete") { showMemory(service) }
+            option("Switch account", "${store.accountsOf(service).size} account(s)") { switchAccount(service, tile) }
+            option("Add account", "A new separate login for ${service.label}") { addAccount(service) }
+            if (account != null) option("Manage ${account.name}", "Rename, clear data or delete") { manage(account) }
+            option("Reload", "Reload the ${service.label} site") { tile.web?.reload() }
+            if (service.google) option("Open in browser", "Google may refuse sign-in here") { openOutside(service) }
+        }
     }
 
     private fun composer(): View {
         val wrap = column()
-        val summary = row().apply { setPadding(dp(6), 0, dp(2), dp(6)) }
+        val summary = row().apply { setPadding(dp(6), 0, dp(2), dp(4)) }
         recipientLabel = label("", 12f, Palette.muted, true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -399,6 +405,28 @@ class MainActivity : Activity() {
             setOnClickListener { chooseRecipients() }
         })
         wrap.addView(summary, lp(MATCH, WRAP))
+
+        // Worker strip: live job status, tap for the Worker panel.
+        val workerStrip = row().apply {
+            background = ripple(shape(Palette.raised, 16, Palette.line))
+            setPadding(dp(12), dp(8), dp(10), dp(8))
+            contentDescription = "Agent Worker panel"
+            setOnClickListener { showWorkerPanel() }
+        }
+        workerStrip.addView(View(this).apply {
+            background = shape(Palette.accent, 4)
+            layoutParams = lp(dp(8), dp(8)).apply { marginEnd = dp(8) }
+        })
+        workerLabel = label(workerStatusText(), 12f, Palette.text, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        workerStrip.addView(workerLabel, lp(0, WRAP, 1f))
+        workerStrip.addView(label(if (store.workerSend) "Fill + send" else "Fill only", 11f, Palette.accent, true).apply {
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            background = shape(Palette.tint, 12)
+        })
+        wrap.addView(workerStrip, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
 
         val bar = row().apply {
             background = shape(Palette.surface, 28, Palette.line)
@@ -422,7 +450,9 @@ class MainActivity : Activity() {
             (layoutParams as LinearLayout.LayoutParams).marginStart = 0
         })
         bar.addView(box, lp(0, WRAP, 1f))
-        bar.addView(iconButton(R.drawable.ic_send, "Fill chosen chats", 44) { fillAll(box.text.toString()) }.apply {
+        bar.addView(iconButton(R.drawable.ic_send, "Run Worker on chosen agents", 44) {
+            fillAll(box.text.toString())
+        }.apply {
             (this as ImageView).imageTintList = ColorStateList.valueOf(Palette.surface)
             background = ripple(gradient(22))
         })
@@ -430,6 +460,93 @@ class MainActivity : Activity() {
         return wrap
     }
 
+    private fun workerStatusText(): String =
+        worker.job?.summary() ?: "Worker idle · tap to set fill or fill + send"
+
+    fun onWorkerChanged() {
+        workerLabel?.text = workerStatusText()
+        workerSheetRefresh?.invoke()
+    }
+
+    fun onWorkerFilled(service: Service, prompt: String) {
+        store.addMemory(service, MemoryKind.PROMPT, prompt, store.activeAccount(service)?.name ?: "")
+    }
+
+    fun onWorkerFinished(job: WorkerJob) {
+        if (job.failed().isEmpty()) {
+            draft = ""
+            promptBox?.setText("")
+        }
+        toast(job.summary() + if (job.failed().isNotEmpty()) ". Prompt copied for the rest." else "")
+    }
+
+    private fun showWorkerPanel() {
+        showSheet { dialog ->
+            fun render() {
+                removeAllViews()
+                sheetHandle()
+                sheetHeader(null, "Agent Worker",
+                    "One worker runs your prompt across the chosen agents, one at a time, with retry if one fails.")
+                val modeRow = row()
+                listOf(false to "Fill only", true to "Fill + send").forEach { (send, title) ->
+                    val on = store.workerSend == send
+                    modeRow.addView(label(title, 13f, if (on) Palette.surface else Palette.accent, true).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        background = ripple(if (on) gradient(16) else shape(Palette.tint, 16))
+                        setOnClickListener {
+                            store.workerSend = send
+                            if (tab == 0 && subScreen == null) show(0)
+                            dialog.dismiss()
+                            showWorkerPanel()
+                        }
+                    }, lp(0, WRAP, 1f).apply { if (!send) marginEnd = dp(8) })
+                }
+                addView(modeRow, lp(MATCH, WRAP))
+                addView(label(
+                    if (store.workerSend) "After you tap the prompt button, the Worker fills each chat and clicks its send button."
+                    else "The Worker fills each chat and stops. You tap send in each chat yourself.",
+                    12f, Palette.muted
+                ).apply { setPadding(dp(2), dp(8), dp(2), dp(4)) })
+
+                val job = worker.job
+                if (job == null) {
+                    addView(label("No job yet. Choose agents, write a prompt, tap the send arrow.", 13f, Palette.muted).apply {
+                        setPadding(dp(2), dp(10), dp(2), 0)
+                    })
+                } else {
+                    addView(label(job.summary(), 14f, Palette.text, true).apply {
+                        setPadding(dp(2), dp(10), dp(2), dp(6))
+                    })
+                    job.states.forEach { (service, state) ->
+                        sheetRow(service, agentDisplayName(service),
+                            store.activeAccount(service)?.name ?: "",
+                            state.name.lowercase().replaceFirstChar { it.uppercase() },
+                            state == WorkerState.SENT || state == WorkerState.FILLED) { }
+                    }
+                    if (job.log.isNotEmpty()) {
+                        addView(label(job.log.takeLast(6).joinToString("\n"), 11f, Palette.muted).apply {
+                            setPadding(dp(2), dp(8), dp(2), 0)
+                        })
+                    }
+                    val actions = row().apply { setPadding(0, dp(14), 0, 0) }
+                    if (job.running) {
+                        actions.addView(pill("Cancel job", false) { worker.cancel() }, lp(0, WRAP, 1f))
+                    } else if (job.failed().isNotEmpty()) {
+                        actions.addView(pill("Retry failed", true) { worker.retryFailed() }, lp(0, WRAP, 1f))
+                    }
+                    addView(actions, lp(MATCH, WRAP))
+                }
+                addView(pill("Close", false) { dialog.dismiss() },
+                    lp(MATCH, WRAP).apply { topMargin = dp(12) })
+            }
+            workerSheetRefresh = { render() }
+            dialog.setOnDismissListener { workerSheetRefresh = null }
+            render()
+        }
+    }
+
+    /** Hand the prompt to the Worker. It runs only because you tapped send. */
     private fun fillAll(text: String) {
         if (text.isBlank()) return
         val targets = recipientNames()
@@ -439,32 +556,8 @@ class MainActivity : Activity() {
             return
         }
         copy(text)
-        var left = targets.size
-        val filled = mutableListOf<Service>()
-        val missed = mutableListOf<Service>()
-        targets.forEach { service ->
-            val tile = tiles.getOrPut(service) { Tile(this, service) }
-            tile.setAccount(store.activeAccount(service))
-            tile.fill(text) { ok ->
-                if (ok) {
-                    filled.add(service)
-                    store.addMemory(service, MemoryKind.PROMPT, text, store.activeAccount(service)?.name ?: "")
-                } else missed.add(service)
-                if (--left == 0) {
-                    if (missed.isEmpty()) {
-                        draft = ""
-                        promptBox?.setText("")
-                    }
-                    toast(
-                        when {
-                            missed.isEmpty() -> "Filled ${filled.joinToString(", ") { agentDisplayName(it) }}. Tap send in each chat."
-                            filled.isEmpty() -> "Could not fill yet. Prompt copied, so paste it in. Open each agent and sign in first."
-                            else -> "Filled ${filled.joinToString(", ") { agentDisplayName(it) }}. Prompt copied for ${missed.joinToString(", ") { agentDisplayName(it) }}."
-                        }
-                    )
-                }
-            }
-        }
+        worker.start(text, targets, store.workerSend)
+        toast("Worker started · ${targets.size} agent(s) · ${if (store.workerSend) "fill + send" else "fill only"}")
     }
 
     private fun detach(view: View) {
@@ -475,6 +568,93 @@ class MainActivity : Activity() {
         val tile = tiles.remove(service) ?: return
         detach(tile)
         tile.destroy()
+    }
+
+    // ---------- Beautiful bottom-sheet modals ----------
+
+    private fun showSheet(build: LinearLayout.(Dialog) -> Unit): Dialog {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val content = column().apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Palette.surface)
+                cornerRadii = floatArrayOf(
+                    dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+            }
+            setPadding(dp(20), dp(10), dp(20), dp(24))
+        }
+        content.sheetHandle()
+        content.build(dialog)
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(content)
+        }
+        dialog.setContentView(scroll)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setWindowAnimations(android.R.style.Animation_InputMethod)
+        }
+        dialog.show()
+        return dialog
+    }
+
+    private fun LinearLayout.sheetHandle() {
+        addView(View(this@MainActivity).apply {
+            background = shape(Palette.line, 3)
+            layoutParams = lp(dp(44), dp(5)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(14)
+            }
+        })
+    }
+
+    private fun LinearLayout.sheetHeader(service: Service?, title: String, subtitle: String) {
+        val head = row()
+        if (service != null) head.addView(agentIconView(service, 46))
+        val words = column().apply { setPadding(if (service != null) dp(12) else 0, 0, 0, 0) }
+        words.addView(label(title, 20f, bold = true))
+        words.addView(label(subtitle, 13f, Palette.muted).apply { setPadding(0, dp(2), 0, 0) })
+        head.addView(words, lp(0, WRAP, 1f))
+        addView(head, lp(MATCH, WRAP).apply { bottomMargin = dp(14) })
+    }
+
+    private fun LinearLayout.sheetRow(
+        service: Service?,
+        title: String,
+        subtitle: String,
+        trailing: String,
+        highlighted: Boolean,
+        onClick: () -> Unit,
+    ) {
+        val card = row().apply {
+            background = ripple(shape(
+                if (highlighted) Palette.tint else Palette.surface, 18,
+                if (highlighted) Palette.accent else Palette.line
+            ))
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            lift(1)
+            setOnClickListener { onClick() }
+        }
+        if (service != null) card.addView(agentIconView(service, 40))
+        val words = column().apply { setPadding(if (service != null) dp(11) else dp(2), 0, dp(8), 0) }
+        words.addView(label(title, 15f, bold = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        if (subtitle.isNotBlank()) words.addView(label(subtitle, 12f, Palette.muted).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        card.addView(words, lp(0, WRAP, 1f))
+        card.addView(label(trailing, 12f, if (highlighted) Palette.accent else Palette.muted, true).apply {
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            background = shape(if (highlighted) Palette.surface else Palette.raised, 12)
+        })
+        addView(card, lp(MATCH, WRAP).apply { bottomMargin = dp(9) })
     }
 
     // ---------- Accounts ----------
@@ -563,58 +743,117 @@ class MainActivity : Activity() {
 
     fun addAccount(service: Service?) {
         if (service == null) {
-            val services = Service.values()
-            AlertDialog.Builder(this).setTitle("Add account for which agent?")
-                .setItems(services.map { it.label }.toTypedArray()) { _, i -> addAccount(services[i]) }
-                .show()
+            showSheet { dialog ->
+                sheetHeader(null, "Add account", "Choose the agent. Each account keeps its own separate login.")
+                Service.values().forEach { agent ->
+                    val count = store.accountsOf(agent).size
+                    sheetRow(agent, agent.label,
+                        if (count == 0) "No accounts yet" else "$count account${if (count == 1) "" else "s"}",
+                        "+", false) {
+                        dialog.dismiss()
+                        addAccount(agent)
+                    }
+                }
+                addView(pill("Cancel", false) { dialog.dismiss() },
+                    lp(MATCH, WRAP).apply { topMargin = dp(6) })
+            }
             return
         }
-        ask("New ${service.label} account", store.nextAccountName(service)) { name ->
-            val account = store.add(name, service, makeActive = true)
-            tiles[service]?.setAccount(account)
-            toast("$name added. Sign in on the ${service.label} site.")
-            show(if (tab == 1) 1 else 0)
+        showSheet { dialog ->
+            val hero = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+            hero.addView(agentIconView(service, 64), lp(dp(64), dp(64)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+            hero.addView(label("New ${service.label} account", 22f, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, 0)
+            })
+            hero.addView(label("Name it, then sign in on the real ${service.label} site.\nAgentic never reads or stores your password.", 13f, Palette.muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(6), dp(8), 0)
+            })
+            addView(hero, lp(MATCH, WRAP).apply { bottomMargin = dp(16) })
+
+            addView(label("ACCOUNT NAME", 11f, Palette.muted, true).apply {
+                letterSpacing = 0.1f
+                setPadding(dp(4), 0, 0, dp(6))
+            })
+            val nameBox = field(store.nextAccountName(service), store.nextAccountName(service)).apply {
+                setSelection(text.length)
+            }
+            addView(nameBox, lp(MATCH, WRAP))
+
+            val note = row().apply {
+                background = shape(Palette.tint, 16)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+            }
+            note.addView(label("●", 12f, Palette.accent, true))
+            note.addView(label("  Separate login profile · shared ${service.label} brain and memory", 12f, Palette.text).apply {
+                setPadding(dp(4), 0, 0, 0)
+            }, lp(0, WRAP, 1f))
+            addView(note, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+
+            addView(pill("Create account", true) {
+                val name = nameBox.text.toString().trim().ifBlank { store.nextAccountName(service) }
+                val account = store.add(name, service, makeActive = true)
+                tiles[service]?.setAccount(account)
+                dialog.dismiss()
+                toast("$name added. Sign in on the ${service.label} site.")
+                if (tab == 1) show(1) else {
+                    openService = service
+                    store.openService = service
+                    show(0)
+                }
+            }.lift(4), lp(MATCH, WRAP).apply { topMargin = dp(16) })
+            addView(pill("Cancel", false) { dialog.dismiss() },
+                lp(MATCH, WRAP).apply { topMargin = dp(10) })
         }
     }
 
     private fun manage(account: Account) {
         val backTab = if (subScreen == null) tab else 0
         val isActive = store.activeAccount(account.service)?.id == account.id
-        val options = mutableListOf<String>()
-        if (!isActive) options.add("Make active")
-        options.addAll(listOf("Rename", "Sign out and clear data", "Delete"))
-        AlertDialog.Builder(this).setTitle(account.name)
-            .setItems(options.toTypedArray()) { _, i ->
-                when (options[i]) {
-                    "Make active" -> {
-                        store.setActive(account)
-                        store.setRecipient(account.service, true)
-                        tiles[account.service]?.setAccount(account)
-                        show(backTab)
-                    }
-                    "Rename" -> ask("Rename", account.name) { name ->
-                        store.update(account.copy(name = name))
-                        tiles[account.service]?.let { tile ->
-                            if (tile.account?.id == account.id) tile.setAccount(account.copy(name = name))
-                        }
-                        show(backTab)
-                    }
-                    "Sign out and clear data" -> confirm("Clear all data for ${account.name}?") {
-                        clear(account)
-                        toast("Cleared ${account.name}")
-                        show(backTab)
-                    }
-                    else -> confirm("Delete ${account.name} and its login?") {
-                        clear(account)
-                        store.remove(account)
-                        store.pendingWipe = store.pendingWipe + account.id
-                        // Point the live tile at the fallback account, if one remains.
-                        val next = store.activeAccount(account.service)
-                        tiles[account.service]?.setAccount(next)
-                        show(backTab)
-                    }
+        showSheet { dialog ->
+            sheetHeader(account.service, account.name,
+                "${account.service.label} account${if (isActive) " · active" else ""}")
+            fun option(title: String, subtitle: String, action: () -> Unit) {
+                sheetRow(null, title, subtitle, "›", false) {
+                    dialog.dismiss()
+                    action()
                 }
-            }.show()
+            }
+            if (!isActive) option("Make active", "Use this account in the grid") {
+                store.setActive(account)
+                store.setRecipient(account.service, true)
+                tiles[account.service]?.setAccount(account)
+                show(backTab)
+            }
+            option("Rename", "Change only the name, login stays") {
+                ask("Rename", account.name) { name ->
+                    store.update(account.copy(name = name))
+                    tiles[account.service]?.let { tile ->
+                        if (tile.account?.id == account.id) tile.setAccount(account.copy(name = name))
+                    }
+                    show(backTab)
+                }
+            }
+            option("Sign out and clear data", "Wipe this account's site data") {
+                confirm("Clear all data for ${account.name}?") {
+                    clear(account)
+                    toast("Cleared ${account.name}")
+                    show(backTab)
+                }
+            }
+            option("Delete", "Remove the account and its login") {
+                confirm("Delete ${account.name} and its login?") {
+                    clear(account)
+                    store.remove(account)
+                    store.pendingWipe = store.pendingWipe + account.id
+                    tiles[account.service]?.setAccount(store.activeAccount(account.service))
+                    show(backTab)
+                }
+            }
+        }
     }
 
     private fun clear(account: Account) {
@@ -667,7 +906,8 @@ class MainActivity : Activity() {
             "Agent icons" to "Each agent shows its site's own icon once the site loads, cached on this phone. Until then you see its letter.",
             "Your passwords" to "You type them into the real sites. Agentic does not read or store them.",
             "Gemini and Flow" to "Google may refuse to sign in here. Use the arrow button to open the site in your browser.",
-            "Sending" to "Agentic fills the chat boxes. You tap send. Some sites limit scripts or multiple accounts, so check their terms.",
+            "Agent Worker" to "One worker runs your prompt across the chosen agents after you tap the prompt button, with status, retry and cancel. Fill only stops at a filled chat for your tap on send; fill + send also clicks each site's send button. Some sites limit scripts or multiple accounts, so check their terms.",
+            "Grid" to "Agents are vertical panes in a 1 or 2 column grid. Expand one to focus it full-screen; the others stay alive.",
             "Brain and memory" to "Stored only on this phone, separate for each agent and shared by all its accounts. Memory holds prompts filled from Agentic and replies you choose to save. Export or delete it from the agent's Memory screen.",
             "Continue here" to "Fills a new account's chat with the agent's instructions, a short summary of memory and where you stopped. You review it and tap send.",
         ).forEach { (title, detail) ->
@@ -687,7 +927,7 @@ class MainActivity : Activity() {
         subScreen = name
         iconFrames.clear()
         recipientLabel = null
-        accordion = null
+        workerLabel = null
         tiles.values.forEach { detach(it) }
         content.removeAllViews()
         content.addView(view, ViewGroup.LayoutParams(MATCH, MATCH))
@@ -917,10 +1157,9 @@ class MainActivity : Activity() {
         copy(text)
         openService = service
         store.openService = service
-        if (tab != 0 || subScreen != null) show(0)
-        val tile = tiles.getOrPut(service) { Tile(this, service) }
-        tile.setAccount(account)
-        tile.setOpen(true, animateChevron = false)
+        show(0)
+        val tile = tileFor(service)
+        tile.setFocused(true)
         tile.fill(text) { ok ->
             toast(
                 if (ok) "Filled ${account.name}. Review it, then tap send."
@@ -1008,7 +1247,7 @@ class MainActivity : Activity() {
         when {
             subScreen != null -> show(0)
             tab == 0 && web != null && web.canGoBack() -> web.goBack()
-            tab == 0 && openService != null -> openService?.let { toggleAgent(it) }
+            tab == 0 && openService != null -> openService?.let { focusAgent(it) }
             tab != 0 -> show(0)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }

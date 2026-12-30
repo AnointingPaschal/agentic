@@ -15,24 +15,30 @@ use WebView profiles).
 
 ## Agents and accounts
 
-- The five agents are horizontal bars stacked vertically: site icon, agent
-  name, active account and status (loading, ready, or couldn't load).
-- Tap a bar to open that agent downward into the free space. The other
-  agents stay as bars, and their chats stay alive while closed.
-- Each agent holds many accounts. Switch accounts from the open agent's
-  header; it stays open. Each account has its own WebView profile, so
+- The five agents are vertical panes in a grid (1 large column, or 2 side
+  by side): site icon, agent name, active account and status (loading,
+  ready, or couldn't load) above each live chat.
+- Expand an agent to focus it as one full vertical pane; the others stay
+  alive in the grid.
+- Each agent holds many accounts. Add and switch accounts from the
+  bottom-sheet modal in the pane header. Each account has its own WebView profile, so
   logins stay separate, and an existing account's id never changes, so
   updates and migration do not lose logins.
 - Each agent shows its site's own icon once the site loads, cached on the
   phone, with a letter until then.
 
-## Shared prompt
+## Shared prompt and Agent Worker
 
-- Choose who receives it with the **Send** toggle on each bar, or **Choose**
-  above the prompt box.
-- The prompt box fills the chosen chats. It never sends: you tap send in
-  each chat. If a chat cannot be filled yet (for example, you still need to
-  sign in), the prompt is copied so you can paste it.
+- Choose who receives it with the **Send** toggle on each pane, or
+  **Choose** above the prompt box.
+- Tap the prompt button and the **Agent Worker** runs the job across the
+  chosen agents one at a time, with a live status strip, a Worker panel
+  (per-agent state and log), retry for failures, and cancel.
+- **Fill only** (default): the Worker fills each chat and stops; you tap
+  send in each chat. **Fill + send**: after your tap, the Worker also
+  clicks each site's own send button. The Worker never starts on its own.
+- If a chat cannot be filled yet (for example, you still need to sign in),
+  that agent is marked failed, the prompt is copied, and you can retry.
 
 ## Brain and memory
 

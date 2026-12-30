@@ -26,13 +26,15 @@ import androidx.webkit.WebViewCompat
 import org.json.JSONObject
 
 /**
- * One agent in the accordion: a bar (site icon, agent, account, status,
- * recipient toggle) that opens downward into its live chat.
+ * One agent as a vertical pane in the grid: header (site icon, agent,
+ * account, status, recipient toggle) above its live chat. Tap expand to
+ * focus it full-screen; the other panes stay alive in the grid.
  *
- * The WebView is bound to the active account's own profile and stays alive
- * while the bar is closed. Switching account swaps in a WebView bound to the
- * other account's profile; account ids never change. The browser identity is
- * left exactly as Android provides it. Nothing is ever auto-sent.
+ * The WebView is bound to the active account's own profile. Switching
+ * account swaps in a WebView bound to the other account's profile; account
+ * ids never change. The browser identity is left exactly as Android
+ * provides it. The Worker only sends when the user chose fill + send and
+ * tapped the shared prompt button.
  */
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
 class Tile(private val host: MainActivity, val service: Service) : LinearLayout(host) {
@@ -40,17 +42,16 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         private set
     var web: WebView? = null
         private set
-    var isOpen = false
+    var isFocused = false
         private set
 
     private val body = FrameLayout(host)
-    private val actionsRow: LinearLayout
     private val iconFrame: FrameLayout
     private val nameLabel: TextView
     private val statusLabel: TextView
     private val statusDot: View
     private val recipientPill: TextView
-    private val chevron: ImageView
+    private val focusButton: ImageView
     private val accountChip: TextView
     private val progress: ProgressBar
     private var status = "Loading…"
@@ -62,49 +63,66 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         lift(3)
         clipToOutline = true
 
-        // ---- The bar ----
-        val bar = host.row().apply {
-            setPadding(host.dp(12), host.dp(10), host.dp(8), host.dp(10))
-            contentDescription = "Open ${service.label}"
-            setOnClickListener { host.toggleAgent(service) }
+        // ---- Vertical pane header ----
+        val header = host.column().apply {
+            setPadding(host.dp(10), host.dp(10), host.dp(8), host.dp(8))
         }
-        iconFrame = host.agentIcon(service, 38)
-        bar.addView(iconFrame)
-        val names = host.column().apply { setPadding(host.dp(10), 0, host.dp(6), 0) }
-        nameLabel = host.label(service.label, 16f, bold = true).apply {
+        val topRow = host.row()
+        iconFrame = host.agentIcon(service, 36)
+        topRow.addView(iconFrame)
+        val names = host.column().apply {
+            setPadding(host.dp(9), 0, host.dp(4), 0)
+            contentDescription = "Focus ${service.label}"
+            setOnClickListener { host.focusAgent(service) }
+        }
+        nameLabel = host.label(service.label, 15f, bold = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        statusLabel = host.label("", 12f, Palette.muted).apply {
+        statusLabel = host.label("", 11f, Palette.muted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         statusDot = View(host).apply {
             background = host.shape(Palette.muted, 4)
-            layoutParams = lp(host.dp(8), host.dp(8)).apply { marginEnd = host.dp(6) }
+            layoutParams = lp(host.dp(8), host.dp(8)).apply { marginEnd = host.dp(5) }
         }
         val statusRow = host.row()
         statusRow.addView(statusDot)
         statusRow.addView(statusLabel, lp(0, WRAP, 1f))
         names.addView(nameLabel)
         names.addView(statusRow)
-        bar.addView(names, lp(0, WRAP, 1f))
+        topRow.addView(names, lp(0, WRAP, 1f))
+        focusButton = host.iconButton(R.drawable.ic_expand, "Focus ${service.label}", 32) {
+            host.focusAgent(service)
+        }
+        topRow.addView(focusButton)
+        topRow.addView(host.iconButton(R.drawable.ic_more, "${service.label} options", 32) {
+            host.agentMenu(service, this)
+        })
+        header.addView(topRow, lp(MATCH, WRAP))
 
+        val secondRow = host.row().apply { setPadding(0, host.dp(8), 0, 0) }
+        accountChip = host.label("", 12f, Palette.accent, true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(host.dp(10), host.dp(7), host.dp(10), host.dp(7))
+            background = ripple(host.shape(Palette.tint, 15))
+            contentDescription = "Switch ${service.label} account"
+            setOnClickListener { host.switchAccount(service, this@Tile) }
+        }
+        secondRow.addView(accountChip, lp(0, WRAP, 1f))
         recipientPill = host.label("Send", 12f, Palette.muted, true).apply {
             gravity = Gravity.CENTER
             setPadding(host.dp(11), host.dp(7), host.dp(11), host.dp(7))
             contentDescription = "Choose whether ${service.label} receives the shared prompt"
             setOnClickListener { host.toggleRecipient(service) }
+            layoutParams = lp(WRAP, WRAP).apply { marginStart = host.dp(6) }
         }
-        bar.addView(recipientPill)
-        chevron = ImageView(host).apply {
-            setImageResource(R.drawable.ic_chevron)
-            imageTintList = ColorStateList.valueOf(Palette.muted)
-            contentDescription = "Open or close ${service.label}"
-            layoutParams = lp(host.dp(28), host.dp(28)).apply { marginStart = host.dp(2) }
-        }
-        bar.addView(chevron)
-        addView(bar, lp(MATCH, WRAP))
+        secondRow.addView(recipientPill)
+        header.addView(secondRow, lp(MATCH, WRAP))
+        addView(header, lp(MATCH, WRAP))
 
         progress = ProgressBar(host, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -114,29 +132,6 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         }
         addView(progress, lp(MATCH, host.dp(3)))
 
-        // ---- Actions, only while open ----
-        actionsRow = host.row().apply {
-            setPadding(host.dp(12), host.dp(2), host.dp(8), host.dp(8))
-            visibility = GONE
-        }
-        accountChip = host.label("", 13f, Palette.accent, true).apply {
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(host.dp(12), host.dp(8), host.dp(12), host.dp(8))
-            background = ripple(host.shape(Palette.tint, 16))
-            contentDescription = "Switch ${service.label} account"
-            setOnClickListener { host.switchAccount(service, this@Tile) }
-        }
-        actionsRow.addView(accountChip, lp(0, WRAP, 1f))
-        if (service.google) {
-            actionsRow.addView(host.iconButton(R.drawable.ic_open, "Open in browser", 34) { host.openOutside(service) })
-        }
-        actionsRow.addView(host.iconButton(R.drawable.ic_reload, "Reload", 34) { web?.reload() })
-        actionsRow.addView(host.iconButton(R.drawable.ic_more, "${service.label} options", 34) { host.agentMenu(service, this) })
-        addView(actionsRow, lp(MATCH, WRAP))
-
-        body.visibility = GONE
         addView(body, lp(MATCH, 0, 1f))
         refreshHeader()
     }
@@ -156,7 +151,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             else -> Palette.warning
         }
         statusDot.background = host.shape(dotColor, 4)
-        background = host.shape(Palette.surface, 20, if (isOpen) Palette.accent else Palette.line)
+        background = host.shape(Palette.surface, 20, if (isFocused) Palette.accent else Palette.line)
         val on = host.isRecipient(service)
         recipientPill.text = if (on) "✓ Send" else "Send"
         recipientPill.setTextColor(if (on) Palette.surface else Palette.muted)
@@ -172,28 +167,14 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         refreshHeader()
     }
 
-    /** Open/close visuals. The host animates this card's height weight. */
-    fun setOpen(open: Boolean, animateChevron: Boolean = true) {
-        isOpen = open
-        actionsRow.visibility = if (open) VISIBLE else GONE
-        if (open) {
-            body.visibility = VISIBLE
-            ensureWeb()
-        }
-        if (animateChevron) {
-            chevron.animate().rotation(if (open) 180f else 0f).setDuration(240).start()
-        } else {
-            chevron.rotation = if (open) 180f else 0f
-        }
-        refreshHeader()
-    }
-
-    fun bodyVisibleForAnimation() {
+    /** Focused = full-screen pane; otherwise it sits in the vertical grid. */
+    fun setFocused(focused: Boolean) {
+        isFocused = focused
+        focusButton.setImageResource(if (focused) R.drawable.ic_close else R.drawable.ic_expand)
+        focusButton.contentDescription = if (focused) "Back to grid" else "Focus ${service.label}"
         body.visibility = VISIBLE
-    }
-
-    fun hideBody() {
-        if (!isOpen) body.visibility = GONE
+        ensureWeb()
+        refreshHeader()
     }
 
     /** Point this agent at an account (or none), keeping the card alive. */
@@ -201,7 +182,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         if (next?.id == account?.id) {
             account = next
             refreshHeader()
-            if (next != null && web == null && isOpen) ensureWeb()
+            if (next != null && web == null) ensureWeb()
             return
         }
         pendingFill?.second?.invoke(false)
@@ -211,11 +192,11 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
         account = next
         status = "Loading…"
         body.removeAllViews()
-        if (next == null) showEmpty() else if (isOpen) ensureWeb()
+        if (next == null) showEmpty() else ensureWeb()
         refreshHeader()
     }
 
-    /** Create the WebView if needed, so a closed recipient can still be filled. */
+    /** Create the WebView if needed. Grid panes are visible, so they load. */
     fun ensureWeb() {
         val current = account ?: run { showEmpty(); return }
         if (web != null) return
@@ -404,6 +385,42 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
               document.execCommand('selectAll', false, null);
               return document.execCommand('insertText', false, t);
             })(${JSONObject.quote(text)})
+        """.trimIndent()
+        view.evaluateJavascript(script) { done(it == "true") }
+    }
+
+    fun cancelPending() {
+        pendingFill?.second?.invoke(false)
+        pendingFill = null
+    }
+
+    /**
+     * Worker send step: click the site's own send button. Only called when
+     * the user chose fill + send and tapped the shared prompt button.
+     * Only on the service's own site, never a login button.
+     */
+    fun send(done: (Boolean) -> Unit) {
+        val view = web ?: return done(false)
+        if (!service.owns(view.url?.let { Uri.parse(it).host })) return done(false)
+        val script = """
+            (function(){
+              var btns = Array.from(document.querySelectorAll('button, [role="button"]'));
+              var scored = btns.map(function(b){
+                var label = ((b.getAttribute('aria-label')||'') + ' ' + (b.getAttribute('title')||'') + ' ' + (b.getAttribute('data-testid')||'')).toLowerCase();
+                var r = b.getBoundingClientRect();
+                var score = 0;
+                if (label.indexOf('send') >= 0) score += 10;
+                if (label.indexOf('submit') >= 0) score += 4;
+                if (label.indexOf('voice') >= 0 || label.indexOf('mic') >= 0) score -= 20;
+                if (b.disabled || b.getAttribute('aria-disabled') === 'true') score -= 20;
+                if (r.width < 8 || r.height < 8) score -= 20;
+                return {b:b, score:score, y:r.top};
+              }).filter(function(x){ return x.score > 0; })
+                .sort(function(a,b){ return b.score - a.score || b.y - a.y; });
+              if (!scored.length) return false;
+              scored[0].b.click();
+              return true;
+            })()
         """.trimIndent()
         view.evaluateJavascript(script) { done(it == "true") }
     }
