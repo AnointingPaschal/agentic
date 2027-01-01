@@ -46,9 +46,13 @@ app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) creat
 // Entire app always on proxy: every session, every agent, fail-closed.
 async function applyProxy() {
   const rules = `socks5://127.0.0.1:${proxyPort}`;
+  const shield = path.join(__dirname, 'shield.js');
   await session.defaultSession.setProxy({ proxyRules: rules, proxyBypassRules: '127.0.0.1,localhost' });
+  try { session.defaultSession.setPreloads([shield]); } catch {}
   for (const name of global.__partitions || []) {
-    await session.fromPartition(name).setProxy({ proxyRules: rules, proxyBypassRules: '127.0.0.1,localhost' });
+    const ses = session.fromPartition(name);
+    await ses.setProxy({ proxyRules: rules, proxyBypassRules: '127.0.0.1,localhost' });
+    try { ses.setPreloads([shield]); } catch {}
   }
 }
 ipcMain.handle('set-proxy', async () => { await applyProxy(); return true; });

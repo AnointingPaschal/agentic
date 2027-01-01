@@ -1093,7 +1093,14 @@ class MainActivity : Activity() {
             val web = android.webkit.WebView(this@MainActivity).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                webViewClient = android.webkit.WebViewClient()
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, PROXY_SHIELD_JS, setOf("*"))
+                }
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageStarted(v: android.webkit.WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        v.evaluateJavascript(PROXY_SHIELD_JS, null)
+                    }
+                }
                 loadUrl("https://whoer.net/")
             }
             addView(web, lp(MATCH, dp(460)).apply { topMargin = dp(8) })

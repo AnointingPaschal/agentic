@@ -37,6 +37,8 @@ import org.json.JSONObject
  * tapped the shared prompt button.
  */
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
+const val PROXY_SHIELD_JS = "(function(){try{\nvar TZ='America/New_York';\nvar OrigDTF=Intl.DateTimeFormat;\nfunction DTF(l,o){o=o||{};if(!o.timeZone)o.timeZone=TZ;return new OrigDTF(l||'en-US',o);}\nDTF.prototype=OrigDTF.prototype;DTF.supportedLocalesOf=OrigDTF.supportedLocalesOf;\nIntl.DateTimeFormat=DTF;\ntry{var ro=OrigDTF.prototype.resolvedOptions;OrigDTF.prototype.resolvedOptions=function(){var r=ro.call(this);r.timeZone=TZ;r.locale='en-US';return r;};}catch(e){}\ntry{Date.prototype.getTimezoneOffset=function(){var d=this;var s=new OrigDTF('en-US',{timeZone:TZ,timeZoneName:'shortOffset'}).format(d);var m=s.match(/GMT([+-]\\d+)(?::(\\d+))?/);if(!m)return 300;var off=parseInt(m[1])*60+(m[2]?parseInt(m[2])*(parseInt(m[1])<0?-1:1):0);return -off;};}catch(e){}\ntry{Object.defineProperty(navigator,'language',{get:function(){return 'en-US';}});Object.defineProperty(navigator,'languages',{get:function(){return ['en-US','en'];}});}catch(e){}\n// WebRTC shield: no STUN, no host/srflx candidates ever leave the page.\ntry{\nvar OrigRTC=window.RTCPeerConnection||window.webkitRTCPeerConnection;\nif(OrigRTC){\n function ShieldedRTC(cfg,con){cfg=cfg||{};cfg.iceServers=[];cfg.iceTransportPolicy='relay';var pc=new OrigRTC(cfg,con);\n  var origAdd=pc.addEventListener.bind(pc);\n  pc.addEventListener=function(type,fn,opt){if(type==='icecandidate'){return origAdd(type,function(ev){if(ev.candidate&&ev.candidate.candidate&&!/typ relay/.test(ev.candidate.candidate))return;fn(ev);},opt);}return origAdd(type,fn,opt);};\n  try{Object.defineProperty(pc,'onicecandidate',{set:function(fn){pc.addEventListener('icecandidate',fn);},get:function(){return null;}});}catch(e){}\n  var origSet=pc.setConfiguration&&pc.setConfiguration.bind(pc);\n  if(origSet)pc.setConfiguration=function(c){c=c||{};c.iceServers=[];c.iceTransportPolicy='relay';return origSet(c);};\n  return pc;}\n ShieldedRTC.prototype=OrigRTC.prototype;\n window.RTCPeerConnection=ShieldedRTC;window.webkitRTCPeerConnection=ShieldedRTC;\n}\n}catch(e){}\ntry{if(navigator.mediaDevices&&navigator.mediaDevices.enumerateDevices){var ed=navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);navigator.mediaDevices.enumerateDevices=function(){return ed().then(function(ds){return ds.map(function(d){return{kind:d.kind,label:'',deviceId:'',groupId:''};});});};}}catch(e){}\n}catch(e){}})();"
+
 class Tile(private val host: MainActivity, val service: Service) : LinearLayout(host) {
     var account: Account? = null
         private set
@@ -307,6 +309,11 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             displayZoomControls = false
             // No user-agent override: the site sees the real browser identity.
         }
+        // Full proxy shields (Veil): timezone matched to US exit, WebRTC
+        // leak blocked, language en-US — injected before page scripts.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(view, PROXY_SHIELD_JS, setOf("*"))
+        }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                 val uri: Uri = request.url
@@ -321,6 +328,7 @@ class Tile(private val host: MainActivity, val service: Service) : LinearLayout(
             }
 
             override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                v.evaluateJavascript(PROXY_SHIELD_JS, null)
                 setStatus("Loading…")
                 hideError()
                 if (favicon != null) host.onFavicon(service, favicon)
