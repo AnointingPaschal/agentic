@@ -250,21 +250,6 @@ class MainActivity : Activity() {
         val selectorRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
         selectorRow.addView(selector)
         rightColumn.addView(selectorRow)
-        val modeSwitch = row().apply {
-            background = shape(Palette.raised, 14, Palette.line)
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            layoutParams = lp(WRAP, WRAP).apply { topMargin = dp(6) }
-        }
-        listOf("direct" to "Direct", "proxy" to "Proxy").forEach { (mode, text) ->
-            val on = store.proxyMode == mode
-            modeSwitch.addView(label(text, 11f, if (on) Palette.surface else Palette.muted, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(11), dp(4), dp(11), dp(4))
-                background = ripple(if (on) gradient(11) else shape(Palette.raised, 11))
-                contentDescription = if (mode == "proxy") "Use Oracle proxy" else "Use direct connection"
-                setOnClickListener { setProxyMode(mode) }
-            })
-        }
         val modeRow = row().apply {
             layoutParams = lp(WRAP, WRAP).apply { topMargin = dp(6) }
         }
@@ -272,12 +257,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(11), dp(7), dp(11), dp(7))
             background = ripple(shape(Palette.tint, 14, Palette.line))
-            contentDescription = "Anonymity check"
+            contentDescription = "Advanced proxy and anonymity check"
             layoutParams = lp(WRAP, WRAP).apply { marginEnd = dp(6) }
             setOnClickListener { anonymityCheck() }
         })
-        modeSwitch.layoutParams = lp(WRAP, WRAP)
-        modeRow.addView(modeSwitch)
+        modeRow.addView(label("Proxy US", 11f, Palette.surface, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            background = gradient(14)
+            contentDescription = "Entire app runs on Oracle US proxy"
+        })
         rightColumn.addView(modeRow)
         top.addView(rightColumn)
         page.addView(top, lp(MATCH, WRAP))
@@ -979,6 +968,8 @@ class MainActivity : Activity() {
     private data class ExitInfo(
         val ip: String, val city: String, val region: String,
         val country: String, val timezone: String, val org: String,
+        val asn: String = "", val network: String = "", val version: String = "",
+        val utcOffset: String = "", val languages: String = "",
     )
 
     private fun fetchExit(proxy: Proxy?): ExitInfo? = try {
@@ -991,7 +982,9 @@ class MainActivity : Activity() {
         val json = JSONObject(text)
         ExitInfo(
             json.optString("ip"), json.optString("city"), json.optString("region"),
-            json.optString("country_name"), json.optString("timezone"), json.optString("org")
+            json.optString("country_name"), json.optString("timezone"), json.optString("org"),
+            json.optString("asn"), json.optString("network"), json.optString("version"),
+            json.optString("utc_offset"), json.optString("languages")
         ).takeIf { it.ip.isNotEmpty() }
     } catch (_: Exception) {
         null
@@ -1047,6 +1040,24 @@ class MainActivity : Activity() {
                 sheetRow(null, "Location", location.ifEmpty { "Unknown" }, "", false) { }
                 sheetRow(null, "Timezone", routed.timezone.ifEmpty { "Unknown" }, "", false) { }
                 sheetRow(null, "Network", routed.org.ifEmpty { "Unknown" }, "", false) { }
+                if (routed.asn.isNotEmpty()) sheetRow(null, "ASN", routed.asn, "", false) { }
+                if (routed.network.isNotEmpty()) sheetRow(null, "Network range", routed.network, "", false) { }
+                if (routed.version.isNotEmpty()) sheetRow(null, "IP version", routed.version, "", false) { }
+                if (routed.utcOffset.isNotEmpty()) sheetRow(null, "UTC offset", routed.utcOffset, "", false) { }
+                val deviceTz = java.util.TimeZone.getDefault().id
+                val tzMismatch = routed.timezone.isNotEmpty() && routed.timezone != deviceTz
+                sheetRow(null, "Device timezone", deviceTz,
+                    if (tzMismatch) "Mismatch" else "Match", tzMismatch) { }
+                val hosting = listOf("oracle", "amazon", "google", "microsoft", "cloud", "hosting", "datacenter", "data center")
+                    .any { routed.org.contains(it, ignoreCase = true) }
+                sheetRow(null, "Connection type",
+                    if (hosting) "Hosting / datacenter (proxy exit)" else "Residential-looking", "", false) { }
+                var score = 100
+                if (direct != null && direct.ip == routed.ip) score -= 60
+                if (!routed.country.contains("United States", ignoreCase = true)) score -= 20
+                if (tzMismatch) score -= 10
+                if (hosting) score -= 10
+                sheetRow(null, "Anonymity score", "$score% through proxy", "$score%", score >= 70) { }
                 val verdict = when {
                     !proxyOn -> "Direct mode: sites see your real connection and location."
                     direct != null && direct.ip == routed.ip ->
@@ -1066,8 +1077,26 @@ class MainActivity : Activity() {
                 addView(label("Checks exit IP, location, timezone and network. It does not test DNS or WebRTC leaks.",
                     11f, Palette.muted).apply { setPadding(dp(4), dp(6), dp(4), dp(4)) })
             }
-            addView(pill("Check again", true) { dialog.dismiss(); anonymityCheck() }.lift(4),
+            addView(pill("Whoer check", true) { dialog.dismiss(); whoerCheck() }.lift(4),
                 lp(MATCH, WRAP).apply { topMargin = dp(10) })
+            addView(pill("Check again", false) { dialog.dismiss(); anonymityCheck() },
+                lp(MATCH, WRAP).apply { topMargin = dp(8) })
+            addView(pill("Close", false) { dialog.dismiss() },
+                lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        }
+    }
+
+    /** Whoer.net inside the app, through the same always-on proxy. */
+    private fun whoerCheck() {
+        showSheet { dialog ->
+            sheetHeader(null, "Whoer check", "whoer.net through Oracle US proxy — your anonymity % shows on the page")
+            val web = android.webkit.WebView(this@MainActivity).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                webViewClient = android.webkit.WebViewClient()
+                loadUrl("https://whoer.net/")
+            }
+            addView(web, lp(MATCH, dp(460)).apply { topMargin = dp(8) })
             addView(pill("Close", false) { dialog.dismiss() },
                 lp(MATCH, WRAP).apply { topMargin = dp(8) })
         }

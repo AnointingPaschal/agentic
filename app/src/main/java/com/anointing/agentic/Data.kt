@@ -194,9 +194,10 @@ class Store(context: Context) {
         get() = prefs.getString("googleWebClientId", "")?.takeIf { it.isNotBlank() } ?: DEFAULT_GOOGLE_WEB_CLIENT_ID
         set(value) { prefs.edit().putString("googleWebClientId", value.trim()).apply() }
 
+    /** Entire app always runs on proxy: every agent, active or not. */
     var proxyMode: String
-        get() = prefs.getString("proxyMode", "direct") ?: "direct"
-        set(value) { prefs.edit().putString("proxyMode", value).apply() }
+        get() = "proxy"
+        set(value) { prefs.edit().putString("proxyMode", "proxy").apply() }
 
     var workerSend: Boolean
         get() = prefs.getBoolean("workerSend", false)
