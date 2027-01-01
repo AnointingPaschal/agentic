@@ -1,6 +1,8 @@
 const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const path = require('path');
 const http = require('http');
+const { startTunnel } = require('./tunnel');
+let proxyPort = 9;
 
 let win;
 function createWindow() {
@@ -21,7 +23,9 @@ function createWindow() {
     return { action: 'deny' };
   });
 }
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  proxyPort = await startTunnel();
+  await applyProxy();
   createWindow();
   // Backend Google OAuth returns here with a session token.
   const server = http.createServer((req, res) => {
@@ -39,15 +43,13 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 
-// Direct / Proxy switch: applies a SOCKS/HTTP proxy to every account partition.
-ipcMain.handle('set-proxy', async (_e, proxyRules) => {
-  const partitions = ['persist:agentic-default'];
-  // Renderer sends partition names it uses; apply to each known session.
-  for (const name of global.__partitions || partitions) {
-    const ses = session.fromPartition(name);
-    if (proxyRules) await ses.setProxy({ proxyRules, proxyBypassRules: '127.0.0.1,localhost' });
-    else await ses.setProxy({ mode: 'direct' });
+// Entire app always on proxy: every session, every agent, fail-closed.
+async function applyProxy() {
+  const rules = `socks5://127.0.0.1:${proxyPort}`;
+  await session.defaultSession.setProxy({ proxyRules: rules, proxyBypassRules: '127.0.0.1,localhost' });
+  for (const name of global.__partitions || []) {
+    await session.fromPartition(name).setProxy({ proxyRules: rules, proxyBypassRules: '127.0.0.1,localhost' });
   }
-  return true;
-});
-ipcMain.handle('register-partitions', (_e, names) => { global.__partitions = names; return true; });
+}
+ipcMain.handle('set-proxy', async () => { await applyProxy(); return true; });
+ipcMain.handle('register-partitions', async (_e, names) => { global.__partitions = names; await applyProxy(); return true; });

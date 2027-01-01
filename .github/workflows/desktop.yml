@@ -27,6 +27,15 @@ jobs:
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm install
+      - name: Inject proxy config
+        working-directory: desktop
+        shell: bash
+        env:
+          AGENTIC_PROXY_HOST: ${{ secrets.AGENTIC_PROXY_HOST }}
+          AGENTIC_PROXY_TOKEN: ${{ secrets.AGENTIC_PROXY_TOKEN }}
+          AGENTIC_PROXY_FINGERPRINT: ${{ secrets.AGENTIC_PROXY_FINGERPRINT }}
+        run: |
+          node -e "require('fs').writeFileSync('src/proxy-config.json', JSON.stringify({host:process.env.AGENTIC_PROXY_HOST||'',token:process.env.AGENTIC_PROXY_TOKEN||'',fingerprint:process.env.AGENTIC_PROXY_FINGERPRINT||''}))"
       - name: Build desktop app
         working-directory: desktop
         run: npm run ${{ matrix.script }}

@@ -10,7 +10,7 @@ store.agent ||= 'FLOW';
 store.accounts ||= SERVICES.flatMap(s => [{ id: s.id.toLowerCase()+'-1', service:s.id, name:s.label+' 1', profile:'', send:false }]);
 store.active ||= {};
 store.google ||= [];
-store.mode ||= 'proxy-off';
+store.mode = 'proxy';
 store.proxyRules ||= '';
 store.workerSend ??= true;
 store.hideBox ||= {};
@@ -27,9 +27,7 @@ const partitionOf = a => 'persist:' + (a.profile || a.id);
 function render() {
   $('agentSelect').innerHTML = SERVICES.map(s =>
     `<option value="${s.id}" ${s.id===store.agent?'selected':''}>${s.label}</option>`).join('');
-  $('subtitle').textContent = `${service().label} · one brain, ${accounts().length} account(s) · ${store.mode==='proxy'?'Proxy':'Direct'}`;
-  $('directBtn').className = store.mode==='proxy' ? '' : 'on';
-  $('proxyBtn').className = store.mode==='proxy' ? 'on' : '';
+  $('subtitle').textContent = `${service().label} · one brain, ${accounts().length} account(s) · Proxy US`;
   $('accounts').innerHTML = accounts().map(a => `
     <div class="card ${active()&&a.id===active().id?'open':''}" data-id="${a.id}">
       <button class="send ${a.send?'on':''}" data-send="${a.id}">Send</button>
@@ -49,9 +47,9 @@ function render() {
     store.accounts.push(a); store.active[store.agent] = a.id; save(); openActive();
   };
   const ticked = accounts().filter(a => a.send);
-  $('fillLabel').textContent = ticked.length ? 'Fill: ' + ticked.map(a=>a.name).join(', ') : 'Fill: tick Send on an account above';
-  $('modeBtn').textContent = store.workerSend ? 'Fill + send' : 'Fill only';
-  $('chips').innerHTML = attachments.map((f,i) =>
+  if($('fillLabel')) $('fillLabel').textContent = ticked.length ? 'Fill: ' + ticked.map(a=>a.name).join(', ') : 'Fill: tick Send on an account above';
+  if($('modeBtn')) $('modeBtn').textContent = store.workerSend ? 'Fill + send' : 'Fill only';
+  if($('chips')) $('chips').innerHTML = attachments.map((f,i) =>
     `<span class="chip">${f.mime.startsWith('image/')?`<img src="${f.dataUrl}">`:''}${f.name}<button data-rm="${i}">✕</button></span>`).join('');
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { attachments.splice(+b.dataset.rm,1); render(); });
   window.agenticDesktop.registerPartitions(store.accounts.map(partitionOf));
@@ -185,26 +183,34 @@ $('sendBtn').onclick = async () => {
   if (!failed) { $('prompt').value=''; attachments=[]; render(); }
 };
 
-// Direct / Proxy + anonymity check
-$('directBtn').onclick = async () => { store.mode='direct'; save(); await window.agenticDesktop.setProxy(''); view.reload(); render(); };
-$('proxyBtn').onclick = () => { $('proxyRules').value = store.proxyRules; $('proxyDialog').showModal(); };
-$('proxyCancel').onclick = () => $('proxyDialog').close();
-$('proxySave').onclick = async () => {
-  store.proxyRules = $('proxyRules').value.trim(); store.mode='proxy'; save();
-  await window.agenticDesktop.registerPartitions(store.accounts.map(partitionOf));
-  await window.agenticDesktop.setProxy(store.proxyRules);
-  $('proxyDialog').close(); view.reload(); render();
-};
+// Always-on proxy + advanced anonymity check + Whoer
 $('checkBtn').onclick = async () => {
-  $('checkDialog').showModal(); $('checkBody').textContent = 'Checking exit…';
+  $('checkDialog').showModal(); $('checkBody').textContent = 'Checking exit through Oracle US proxy…';
   try {
     const r = await fetch('https://ipapi.co/json/'); const j = await r.json();
+    const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const tzMismatch = j.timezone && j.timezone !== deviceTz;
+    const hosting = /oracle|amazon|google|microsoft|cloud|hosting|datacenter/i.test(j.org||'');
+    let score = 100;
+    if (!/United States/i.test(j.country_name||'')) score -= 20;
+    if (tzMismatch) score -= 10;
+    if (hosting) score -= 10;
+    const row = (k,v) => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eee"><span>${k}</span><b>${v||'Unknown'}</b></div>`;
     $('checkBody').innerHTML =
-      `<b>Mode:</b> ${store.mode==='proxy'?'Proxy':'Direct'}<br><b>Exit IP:</b> ${j.ip}<br>` +
-      `<b>Location:</b> ${[j.city,j.region,j.country_name].filter(Boolean).join(', ')}<br>` +
-      `<b>Timezone:</b> ${j.timezone}<br><b>Network:</b> ${j.org}<br>` +
-      `<span class="muted">Checks exit IP/location/timezone/network. DNS/WebRTC not tested.</span>`;
-  } catch { $('checkBody').textContent = 'Exit could not be measured. In Proxy mode pages stay blocked, not Direct.'; }
+      row('Route','Proxy · Oracle US (Ashburn)') + row('Exit IP',j.ip) +
+      row('Location',[j.city,j.region,j.country_name].filter(Boolean).join(', ')) +
+      row('Timezone',j.timezone) + row('Device timezone',deviceTz+(tzMismatch?' · Mismatch':'')) +
+      row('Network',j.org) + row('ASN',j.asn) + row('Network range',j.network) +
+      row('IP version',j.version) + row('UTC offset',j.utc_offset) +
+      row('Connection type',hosting?'Hosting / datacenter (proxy exit)':'Residential-looking') +
+      row('Anonymity score',score+'% through proxy') +
+      '<span class="muted">Entire app runs on proxy, every agent. DNS/WebRTC not tested here — use Whoer check.</span>';
+  } catch { $('checkBody').textContent = 'Proxy exit could not be measured. Pages stay blocked, not Direct.'; }
+};
+$('whoerBtn').onclick = () => {
+  $('checkDialog').close();
+  $('whoerView').src = 'https://whoer.net/';
+  $('whoerDialog').showModal();
 };
 
 // Google sign-in / OAuth
@@ -238,6 +244,7 @@ function decorateLogos() {
   document.querySelectorAll('.card[data-id] b').forEach(b => {
     if (!b.querySelector('img')) b.innerHTML = `<img src="${favicon(service().host)}" width="16" height="16" style="vertical-align:-3px;border-radius:4px"> ` + b.textContent;
   });
+  const al=$('agentLogo'); if(al) al.src=favicon(service().host);
   const t = $('paneTitle');
   t.innerHTML = `<img src="${favicon(service().host)}" width="16" height="16" style="vertical-align:-3px;border-radius:4px"> ${brain().name || service().label}`;
 }
@@ -295,7 +302,7 @@ $('settingsBtn').onclick = () => {
   $('settingsBody').innerHTML =
     `<b>Agents:</b> Muse, ChatGPT, Claude, Gemini, Flow — many accounts each, separate partitions.<br>` +
     `<b>Worker:</b> ticked accounts of the active agent only, fill only / fill + send, attachment-only send.<br>` +
-    `<b>Proxy:</b> ${store.mode==='proxy' ? store.proxyRules : 'Direct'} · anonymity Check in header.<br>` +
+    `<b>Proxy:</b> entire app always on Oracle US proxy, fail-closed · advanced Check + Whoer in header.<br>` +
     `<b>Google OAuth:</b> backend agentic-auth.mygracepad.workers.dev ${store.backendToken ? '· signed in' : ''}<br>` +
     `<b>Passwords:</b> typed into real sites only, never read or stored.`;
   $('settingsDialog').showModal();
@@ -326,15 +333,3 @@ if (window.agenticDesktop.onOAuthResult) {
 }
 render();
 
-// Google profile beside the (compact) agent selector
-function renderProfile() {
-  const email = store.googleProfileEmail || (store.google[0] && store.google[0].label) || '';
-  $('profileBtn').innerHTML = email
-    ? `<span style="display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#5b4ee6;color:#fff;font-weight:700">${email[0].toUpperCase()}</span> ${email.split('@')[0]}`
-    : G_LOGO + ' Sign in';
-}
-$('profileBtn').onclick = () => $('googleBtn').click();
-const _render2 = render;
-render = function() { _render2(); renderProfile(); };
-const _oauthCb = window.agenticDesktop.onOAuthResult;
-renderProfile();
