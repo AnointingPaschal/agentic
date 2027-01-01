@@ -249,40 +249,6 @@ class MainActivity : Activity() {
         }
         val selectorRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
         selectorRow.addView(selector)
-        // Google auth profile sits in the space the wide selector wasted.
-        val profileEmail = store.googleProfileEmail.ifBlank {
-            store.googleIdentity(active?.profileId ?: "")?.label ?: store.googleIdentities.firstOrNull()?.label ?: ""
-        }
-        val profile = row().apply {
-            background = ripple(shape(Palette.surface, 20, Palette.line))
-            setPadding(dp(4), dp(4), dp(10), dp(4))
-            lift(2)
-            contentDescription = if (profileEmail.isBlank()) "Sign in with Google"
-                else "Google account $profileEmail"
-            layoutParams = lp(WRAP, WRAP).apply { marginStart = dp(8) }
-            setOnClickListener {
-                val account = store.activeAccount(agent)
-                if (account == null) addAccount(agent) else googleSignInSheet(agent, account)
-            }
-        }
-        profile.addView(label(
-            if (profileEmail.isBlank()) "G" else profileEmail.first().uppercase(),
-            13f, Palette.surface, true
-        ).apply {
-            gravity = Gravity.CENTER
-            background = gradient(15)
-            layoutParams = lp(dp(30), dp(30))
-        })
-        profile.addView(label(
-            if (profileEmail.isBlank()) "Sign in" else profileEmail.substringBefore("@"),
-            12f, Palette.text, true
-        ).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(7), 0, 0, 0)
-            layoutParams = lp(WRAP, WRAP)
-        })
-        selectorRow.addView(profile)
         rightColumn.addView(selectorRow)
         val modeSwitch = row().apply {
             background = shape(Palette.raised, 14, Palette.line)
@@ -317,7 +283,7 @@ class MainActivity : Activity() {
         page.addView(top, lp(MATCH, WRAP))
 
         // Horizontal grid of this agent's accounts. Tap one to open it below.
-        val strip = row().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
+        val strip = row().apply { setPadding(dp(12), dp(0), dp(12), dp(2)) }
         accounts.forEach { account -> strip.addView(accountCard(account, account.id == active?.id)) }
         val addCard = column().apply {
             gravity = Gravity.CENTER
@@ -328,7 +294,7 @@ class MainActivity : Activity() {
         }
         addCard.addView(label("+", 18f, Palette.accent, true).apply { gravity = Gravity.CENTER })
         addCard.addView(label("Add account", 11f, Palette.accent, true).apply { gravity = Gravity.CENTER })
-        strip.addView(addCard, lp(dp(96), dp(70)).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) })
+        strip.addView(addCard, lp(dp(92), dp(52)).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) })
         page.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(strip)
@@ -387,7 +353,6 @@ class MainActivity : Activity() {
                 setMargins(dp(12), dp(2), dp(12), dp(2))
             })
         }
-        page.addView(composer(), lp(MATCH, WRAP).apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         return page
     }
 
@@ -399,13 +364,13 @@ class MainActivity : Activity() {
                 if (isActive) Palette.tint else Palette.surface, 18,
                 if (isActive) Palette.accent else Palette.line
             ))
-            setPadding(dp(9), dp(7), dp(9), dp(6))
+            setPadding(dp(8), dp(5), dp(8), dp(4))
             lift(if (isActive) 3 else 1)
             contentDescription = "Open ${account.name}"
             setOnClickListener { openAccount(account) }
         }
         val head = row()
-        head.addView(agentIconView(account.service, 24))
+        head.addView(agentIconView(account.service, 20))
         val sendOn = store.isRecipientAccount(account)
         head.addView(label(if (sendOn) "✓" else "Send", 11f,
             if (sendOn) Palette.surface else Palette.muted, true).apply {
@@ -422,7 +387,7 @@ class MainActivity : Activity() {
             }
         })
         card.addView(head, lp(MATCH, WRAP))
-        card.addView(label(account.name, 13f, bold = true).apply {
+        card.addView(label(account.name, 12f, bold = true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, 0)
@@ -436,7 +401,7 @@ class MainActivity : Activity() {
             },
             10f, if (isActive) Palette.accent else Palette.muted
         ).apply { maxLines = 1 })
-        card.layoutParams = lp(dp(112), dp(70)).apply {
+        card.layoutParams = lp(dp(108), dp(52)).apply {
             setMargins(dp(4), dp(2), dp(4), dp(2))
         }
         return card
