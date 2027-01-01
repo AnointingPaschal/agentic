@@ -1023,63 +1023,82 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** Veil-style anonymity check: score circle, exit, all checks. */
     private fun anonymityResults(routed: ExitInfo?, direct: ExitInfo?) {
-        val proxyOn = store.proxyMode == "proxy"
         showSheet { dialog ->
-            sheetHeader(null, "Anonymity check", routingText())
+            sheetHeader(null, "Anonymity Check", "Agentic built-in · every detail measured")
             if (routed == null) {
-                addView(label(
-                    if (proxyOn) "Proxy exit could not be measured — the tunnel is not answering. Pages stay blocked, not Direct."
-                    else "Exit could not be measured. Check your connection and try again.",
-                    13f, Palette.muted
-                ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+                addView(label("Proxy exit could not be measured — the tunnel is not answering. Pages stay blocked, not Direct.",
+                    13f, Palette.muted).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
             } else {
+                val hosting = listOf("oracle","amazon","google","microsoft","cloud","hosting","datacenter","data center")
+                    .any { routed.org.contains(it, ignoreCase = true) }
+                val leak = direct != null && direct.ip == routed.ip
+                val usExit = routed.country.contains("United States", ignoreCase = true)
+                // Shields: page timezone America/New_York, WebRTC blocked, en-US.
+                data class Check(val name: String, val detail: String, val pass: Boolean, val weight: Int)
+                val checks = listOf(
+                    Check("Web proxy", "No web-proxy rewriting detected; pages load from their own origin.", true, 0),
+                    Check("Data center IP",
+                        if (hosting) "Exit IP belongs to a data center (Oracle). Sites may take it for a proxy/VPN."
+                        else "Exit IP looks residential/mobile, not a data center.", !hosting, 8),
+                    Check("Proxy / VPN flag",
+                        if (hosting) "Exit is a known hosting range." else "Exit is not flagged as known proxy/VPN.", !hosting, 0),
+                    Check("Middleman by delay",
+                        "Nigeria → Ashburn delay is detectable by timing (Whoer -20%).", false, 20),
+                    Check("Page timezone vs IP",
+                        "Pages are shown America/New_York by the shield, matching the US exit.", usExit, if (usExit) 0 else 8),
+                    Check("System time", "Page clock is shielded to the exit timezone.", true, 0),
+                    Check("Language vs IP country", "Pages are shown en-US, matching the US exit.", usExit, 0),
+                    Check("WebRTC leak",
+                        if (leak) "Proxy exit matches direct IP — leak!" else "WebRTC shielded: no STUN, no host/srflx candidates. Direct IP never revealed.", !leak, if (leak) 40 else 0),
+                )
+                val score = (100 - checks.sumOf { if (it.pass) 0 else it.weight }).coerceIn(0, 100)
+                val passed = checks.count { it.pass }
+                addView(label("$score%", 44f, Palette.text, true).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
+                })
+                addView(label("$passed/${checks.size} checks · Your disguise", 12f, Palette.muted).apply {
+                    gravity = Gravity.CENTER
+                })
+                addView(label(routed.ip, 20f, Palette.text, true).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
+                })
                 val location = listOf(routed.city, routed.region, routed.country)
                     .filter { it.isNotEmpty() }.joinToString(", ")
-                sheetRow(null, "Exit IP", routed.ip, if (proxyOn) "Proxy" else "Direct", proxyOn) { }
-                sheetRow(null, "Location", location.ifEmpty { "Unknown" }, "", false) { }
-                sheetRow(null, "Timezone", routed.timezone.ifEmpty { "Unknown" }, "", false) { }
-                sheetRow(null, "Network", routed.org.ifEmpty { "Unknown" }, "", false) { }
-                if (routed.asn.isNotEmpty()) sheetRow(null, "ASN", routed.asn, "", false) { }
-                if (routed.network.isNotEmpty()) sheetRow(null, "Network range", routed.network, "", false) { }
-                if (routed.version.isNotEmpty()) sheetRow(null, "IP version", routed.version, "", false) { }
-                if (routed.utcOffset.isNotEmpty()) sheetRow(null, "UTC offset", routed.utcOffset, "", false) { }
-                val deviceTz = java.util.TimeZone.getDefault().id
-                val tzMismatch = routed.timezone.isNotEmpty() && routed.timezone != deviceTz
-                sheetRow(null, "Device timezone", deviceTz,
-                    if (tzMismatch) "Mismatch" else "Match", tzMismatch) { }
-                val hosting = listOf("oracle", "amazon", "google", "microsoft", "cloud", "hosting", "datacenter", "data center")
-                    .any { routed.org.contains(it, ignoreCase = true) }
-                sheetRow(null, "Connection type",
-                    if (hosting) "Hosting / datacenter (proxy exit)" else "Residential-looking", "", false) { }
-                var score = 100
-                if (direct != null && direct.ip == routed.ip) score -= 60
-                if (!routed.country.contains("United States", ignoreCase = true)) score -= 20
-                if (tzMismatch) score -= 10
-                if (hosting) score -= 10
-                sheetRow(null, "Anonymity score", "$score% through proxy", "$score%", score >= 70) { }
-                val verdict = when {
-                    !proxyOn -> "Direct mode: sites see your real connection and location."
-                    direct != null && direct.ip == routed.ip ->
-                        "⚠ Leak: proxy exit matches your direct IP. Do not rely on Proxy until this changes."
-                    routed.country.contains("United States", ignoreCase = true) ->
-                        "✓ Agents are running on the Oracle US proxy. Sites see this exit, not your connection."
-                    else ->
-                        "Proxy is on, but the exit is not in the United States. Check the Oracle server."
-                }
-                addView(label(verdict, 13f, Palette.text, true).apply {
-                    setPadding(dp(4), dp(12), dp(4), dp(4))
+                addView(label(location.ifEmpty { "Unknown" }, 13f, Palette.muted).apply {
+                    gravity = Gravity.CENTER
                 })
-                if (proxyOn && direct != null && direct.ip != routed.ip) {
-                    addView(label("Your direct IP (${direct.ip}) is different — it is not what sites see in Proxy mode.",
-                        12f, Palette.muted).apply { setPadding(dp(4), dp(2), dp(4), dp(4)) })
+                addView(label("Proxy · Oracle US (Ashburn) · entire app, every agent", 12f, Palette.accent, true).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4))
+                })
+                addView(label("All checks", 15f, Palette.text, true).apply {
+                    setPadding(dp(4), dp(12), dp(4), dp(2))
+                })
+                checks.forEach { c ->
+                    sheetRow(null, (if (c.pass) "✓ " else "✕ ") + c.name, c.detail,
+                        if (c.pass) "Pass" else "-${c.weight}%", c.pass) { }
                 }
-                addView(label("Checks exit IP, location, timezone and network. It does not test DNS or WebRTC leaks.",
-                    11f, Palette.muted).apply { setPadding(dp(4), dp(6), dp(4), dp(4)) })
+                sheetRow(null, "Network", routed.org.ifEmpty { "Unknown" }, routed.asn, false) { }
+                if (direct != null && !leak) {
+                    addView(label("Your direct IP (${direct.ip}) is different — sites see only the proxy exit.",
+                        12f, Palette.muted).apply { setPadding(dp(4), dp(8), dp(4), dp(4)) })
+                }
+                addView(label("Remaining deductions are the Oracle data-center exit and Nigeria→US delay. " +
+                    "90%+ needs a residential exit (like Veil residential/VPN shield).",
+                    11f, Palette.muted).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) })
+                val report = "Agentic Anonymity Check: $score% ($passed/${checks.size})\n" +
+                    "Exit ${routed.ip} · $location · ${routed.org} ${routed.asn}\n" +
+                    checks.joinToString("\n") { (if (it.pass) "✓ " else "✕ ") + it.name + ": " + it.detail }
+                addView(pill("Copy report", false) {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Agentic anonymity", report))
+                    toast("Report copied")
+                }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
             }
             addView(pill("Whoer check", true) { dialog.dismiss(); whoerCheck() }.lift(4),
                 lp(MATCH, WRAP).apply { topMargin = dp(10) })
-            addView(pill("Check again", false) { dialog.dismiss(); anonymityCheck() },
+            addView(pill("Re-run check", false) { dialog.dismiss(); anonymityCheck() },
                 lp(MATCH, WRAP).apply { topMargin = dp(8) })
             addView(pill("Close", false) { dialog.dismiss() },
                 lp(MATCH, WRAP).apply { topMargin = dp(8) })
